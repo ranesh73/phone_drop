@@ -1513,6 +1513,19 @@ fn clear_all_drops(state: State<AppState>) {
     state.0.lock().unwrap().clear_all();
 }
 
+#[cfg(target_os = "windows")]
+extern "system" {
+    fn SetWindowPos(
+        hwnd: isize,
+        hwnd_insert_after: isize,
+        x: i32,
+        y: i32,
+        cx: i32,
+        cy: i32,
+        u_flags: u32,
+    ) -> i32;
+}
+
 #[tauri::command]
 fn set_window_size(app: AppHandle, width: f64, height: f64) {
     if let Some(win) = app.get_webview_window("main") {
@@ -1520,10 +1533,29 @@ fn set_window_size(app: AppHandle, width: f64, height: f64) {
         if let (Ok(pos), Ok(old_size)) = (win.outer_position(), win.outer_size()) {
             let center_x = pos.x as f64 + (old_size.width as f64) / 2.0;
             let center_y = pos.y as f64 + (old_size.height as f64) / 2.0;
-            let new_w = width * scale;
-            let new_h = height * scale;
-            let new_x = (center_x - new_w / 2.0).round() as i32;
-            let new_y = (center_y - new_h / 2.0).round() as i32;
+            let new_w = (width * scale).round() as i32;
+            let new_h = (height * scale).round() as i32;
+            let new_x = (center_x - (new_w as f64) / 2.0).round() as i32;
+            let new_y = (center_y - (new_h as f64) / 2.0).round() as i32;
+
+            #[cfg(target_os = "windows")]
+            if let Ok(hwnd) = win.hwnd() {
+                const SWP_NOZORDER: u32 = 0x0004;
+                const SWP_NOACTIVATE: u32 = 0x0010;
+                unsafe {
+                    SetWindowPos(
+                        hwnd.0 as isize,
+                        0,
+                        new_x,
+                        new_y,
+                        new_w,
+                        new_h,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
+                return;
+            }
+
             let _ = win.set_size(LogicalSize::new(width, height));
             let _ = win.set_position(tauri::PhysicalPosition::new(new_x, new_y));
         } else {

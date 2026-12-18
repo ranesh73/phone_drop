@@ -475,6 +475,7 @@ listen("phone-connected", () => {
     hideAllViews();
     orbWrapper.style.display = "flex";
     orb.style.display = "flex";
+    orb.classList.add("settling");
     orb.classList.remove("connected");
 
     // Let the 52x52 circle render visibly first, then smoothly spring-expand to 168x52
@@ -482,11 +483,13 @@ listen("phone-connected", () => {
       orb.classList.add("connected");
 
       setTimeout(() => {
+        // Keep orb opacity: 1 via .settling throughout the entire pill -> orb collapse
         orb.classList.remove("connected");
-        // Wait until the full 0.58s collapse animation finishes before shrinking the window
+        // Resize atomically only after the full 0.58s CSS collapse completes
         setTimeout(() => {
           invoke("set_window_size", { width: 84, height: 84 });
-        }, 700);
+          orb.classList.remove("settling");
+        }, 650);
       }, 2600);
     }, 60);
   }
