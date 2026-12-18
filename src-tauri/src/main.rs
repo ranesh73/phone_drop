@@ -667,264 +667,298 @@ fn start_web_server(server: Server, state: Arc<Mutex<SharedState>>, app: AppHand
 }
 
 fn build_mobile_html() -> &'static str {
-    r#"<!DOCTYPE html>
+    r##"<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <title>Phone Drop</title>
 <style>
   :root {
     --bg: #000000;
-    --glass: rgba(28, 28, 30, 0.72);
-    --glass-inner: rgba(255, 255, 255, 0.06);
-    --border: rgba(255, 255, 255, 0.14);
-    --accent: #0A84FF;
-    --green: #30D158;
-    --red: #FF453A;
+    --drop-zone: #141416;
+    --surface: #1C1C1E;
+    --input-pill: #2C2C2E;
+    --hairline: rgba(255, 255, 255, 0.08);
     --text: #FFFFFF;
-    --muted: rgba(255, 255, 255, 0.55);
+    --secondary: rgba(235, 235, 245, 0.6);
+    --muted: rgba(235, 235, 245, 0.4);
+    --green: #30D158;
+    --blue: #0A84FF;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
-  body {
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif;
-    -webkit-font-smoothing: antialiased;
-    background: radial-gradient(circle at 50% -10%, rgba(10, 132, 255, 0.14), transparent 55%), var(--bg);
+  html, body {
+    height: 100%;
+    background: var(--bg);
     color: var(--text);
-    padding: 18px 16px 40px;
-    max-width: 520px;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Inter", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  body {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    max-width: 480px;
     margin: 0 auto;
-    min-height: 100vh;
+    padding: 16px 20px calc(14px + env(safe-area-inset-bottom, 0px));
+    gap: 14px;
+    overflow: hidden;
   }
   header {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-bottom: 18px;
-  }
-  .brand {
-    display: flex;
-    align-items: center;
-    gap: 10px;
+    flex-shrink: 0;
   }
   h1 {
-    font-size: 1.35rem;
+    font-size: 24px;
     font-weight: 700;
     letter-spacing: -0.025em;
-  }
-  .status-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    background: rgba(48, 209, 88, 0.14);
-    border: 0.5px solid rgba(48, 209, 88, 0.3);
-    color: var(--green);
-    font-size: 0.72rem;
-    font-weight: 600;
-    padding: 4px 9px;
-    border-radius: 999px;
+    color: var(--text);
   }
   .status-dot {
-    width: 6px;
-    height: 6px;
+    width: 8px;
+    height: 8px;
     border-radius: 50%;
     background: var(--green);
   }
-  h2 {
-    font-size: 0.8rem;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: var(--muted);
-    margin: 0 0 8px 4px;
-  }
-  .clear-btn {
-    background: rgba(255, 255, 255, 0.08);
-    color: var(--muted);
-    border: 0.5px solid var(--border);
-    padding: 6px 12px;
-    border-radius: 999px;
-    font-size: 0.8rem;
-    font-weight: 500;
-    cursor: pointer;
-  }
   .banner {
     display: none;
-    background: rgba(255, 69, 58, 0.16);
-    border: 0.5px solid var(--red);
-    color: #fecaca;
-    padding: 10px 14px;
-    border-radius: 14px;
-    font-size: 0.85rem;
-    margin-bottom: 14px;
+    background: var(--surface);
+    border: 0.5px solid #FF453A;
+    color: #FF453A;
+    padding: 10px 12px;
+    border-radius: 12px;
+    font-size: 13px;
+    flex-shrink: 0;
   }
   .banner.show { display: block; }
-  .section { margin-bottom: 22px; }
-  .list { display: flex; flex-direction: column; gap: 10px; }
-  .card {
-    background: var(--glass);
-    backdrop-filter: blur(32px) saturate(180%);
-    -webkit-backdrop-filter: blur(32px) saturate(180%);
-    border: 0.5px solid var(--border);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 10px 24px rgba(0, 0, 0, 0.35);
-    border-radius: 20px;
-    padding: 14px;
+  .section-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-shrink: 0;
+  }
+  .section-label {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .clear-btn {
+    background: none;
+    border: none;
+    color: var(--muted);
+    font-size: 15px;
+    font-weight: 400;
+    cursor: pointer;
+    padding: 2px 0;
+  }
+  .clear-btn:active { opacity: 0.6; }
+  .feed {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
     display: flex;
     flex-direction: column;
     gap: 10px;
   }
-  textarea {
-    width: 100%;
-    min-height: 76px;
-    background: var(--glass-inner);
-    color: var(--text);
-    border: 0.5px solid rgba(255, 255, 255, 0.1);
-    border-radius: 14px;
-    padding: 12px;
-    font-family: inherit;
-    font-size: 0.95rem;
-    resize: vertical;
-    outline: none;
-  }
-  textarea::placeholder { color: rgba(255, 255, 255, 0.35); }
-  .row { display: flex; gap: 10px; align-items: center; }
-  .btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    background: var(--accent);
-    color: #FFFFFF;
-    font-weight: 600;
-    text-decoration: none;
-    padding: 10px 16px;
-    border-radius: 999px;
-    border: none;
-    font-size: 0.88rem;
-    cursor: pointer;
-    transition: transform 0.15s ease, background 0.2s ease;
-  }
-  .btn:active { transform: scale(0.96); }
-  .btn.success { background: var(--green); }
-  .btn.secondary {
-    background: rgba(255, 255, 255, 0.12);
-    color: #FFFFFF;
-  }
-  .file-label {
+  .empty-zone {
+    flex: 1;
+    background: var(--drop-zone);
+    border: 0.5px solid var(--hairline);
+    border-radius: 16px;
     display: flex;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 8px;
-    background: rgba(10, 132, 255, 0.14);
-    color: #409CFF;
-    border: 1px dashed rgba(10, 132, 255, 0.45);
-    padding: 13px 14px;
+    gap: 10px;
+    color: var(--muted);
+    font-size: 15px;
+  }
+  .drop-row {
+    height: 72px;
+    min-height: 72px;
+    background: var(--surface);
+    border: 0.5px solid var(--hairline);
     border-radius: 14px;
-    font-size: 0.9rem;
-    font-weight: 600;
-    cursor: pointer;
-    width: 100%;
-  }
-  input[type="file"] { display: none; }
-  .progress-wrap {
-    display: none;
-    position: relative;
-    height: 32px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.08);
-    overflow: hidden;
-    align-items: center;
-    justify-content: center;
-  }
-  .progress-wrap.show { display: flex; }
-  .progress-fill {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    background: var(--green);
-    transform-origin: left center;
-    transform: scaleX(0);
-    transition: transform 0.2s linear;
-  }
-  .progress-text {
-    position: relative;
-    z-index: 1;
-    font-size: 0.82rem;
-    font-weight: 600;
-    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
-  }
-  .status { font-size: 0.82rem; color: var(--green); font-weight: 500; }
-  .item-head {
+    padding: 0 12px;
     display: flex;
     align-items: center;
     gap: 12px;
   }
-  .item-thumb {
-    width: 44px;
-    height: 44px;
+  .tile {
+    width: 48px;
+    height: 48px;
     border-radius: 10px;
+    background: var(--input-pill);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    overflow: hidden;
+    color: var(--secondary);
+  }
+  .tile img {
+    width: 100%;
+    height: 100%;
     object-fit: cover;
-    background: rgba(255, 255, 255, 0.08);
+  }
+  .row-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .row-title {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .row-sub {
+    font-size: 13px;
+    color: var(--secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .action-pill {
+    width: 64px;
+    height: 32px;
+    border-radius: 999px;
+    background: rgba(10, 132, 255, 0.16);
+    color: var(--blue);
+    font-size: 14px;
+    font-weight: 600;
+    border: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-decoration: none;
+    cursor: pointer;
     flex-shrink: 0;
   }
-  .item-info { flex: 1; min-width: 0; }
-  .title { font-weight: 600; word-break: break-word; font-size: 0.92rem; }
-  .meta { font-size: 0.76rem; color: var(--muted); margin-top: 2px; }
-  .text-body {
-    background: var(--glass-inner);
-    padding: 11px 12px;
-    border-radius: 12px;
-    font-size: 0.9rem;
-    line-height: 1.4;
-    white-space: pre-wrap;
-    word-break: break-word;
-    max-height: 200px;
-    overflow-y: auto;
+  .action-pill:active { opacity: 0.65; }
+  .composer {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    flex-shrink: 0;
   }
-  .empty {
-    text-align: center;
-    color: var(--muted);
-    padding: 28px 12px;
-    font-size: 0.9rem;
+  .input-pill {
+    height: 44px;
+    background: var(--input-pill);
+    border: 0.5px solid var(--hairline);
+    border-radius: 22px;
+    padding: 0 6px 0 16px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
+  .input-pill input {
+    flex: 1;
+    background: transparent;
+    border: none;
+    outline: none;
+    color: var(--text);
+    font-family: inherit;
+    font-size: 15px;
+  }
+  .input-pill input::placeholder { color: var(--muted); }
+  .send-circle {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: var(--blue);
+    color: #FFFFFF;
+    border: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .send-circle:active { opacity: 0.75; }
+  .bottom-btn {
+    position: relative;
+    height: 48px;
+    width: 100%;
+    background: var(--surface);
+    border: 0.5px solid var(--hairline);
+    border-radius: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    color: var(--text);
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+    overflow: hidden;
+    transition: border-radius 0.2s ease;
+  }
+  .bottom-btn.uploading {
+    border-radius: 24px;
+  }
+  .bottom-fill {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 0%;
+    background: var(--green);
+    transition: width 0.2s linear;
+    z-index: 0;
+  }
+  .bottom-label {
+    position: relative;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  input[type="file"] { display: none; }
 </style>
 </head>
 <body>
   <header>
-    <div class="brand">
-      <h1>Phone Drop</h1>
-      <span class="status-pill"><span class="status-dot"></span>Connected</span>
-    </div>
-    <button class="clear-btn" onclick="clearAll()">Clear</button>
+    <h1>Phone Drop</h1>
+    <div class="status-dot"></div>
   </header>
 
   <div id="connBanner" class="banner">Can't reach PC — please re-scan the QR code.</div>
 
-  <div class="section">
-    <h2>Send to Laptop</h2>
-    <div class="card">
-      <textarea id="sendText" placeholder="Type or paste text or a link..."></textarea>
-      <div class="row">
-        <button class="btn" id="sendTextBtn" onclick="sendTextToLaptop()">Send Text</button>
-        <span id="textStatus" class="status"></span>
-      </div>
-      <label class="file-label">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2"/></svg>
-        <span>Choose Photos or Files</span>
-        <input type="file" id="fileInput" multiple onchange="uploadFiles(this)">
-      </label>
-      <div id="progressWrap" class="progress-wrap">
-        <div id="progressFill" class="progress-fill"></div>
-        <span id="progressText" class="progress-text">Uploading · 0%</span>
-      </div>
+  <div class="section-head">
+    <span class="section-label">From Laptop</span>
+    <button class="clear-btn" id="clearBtn" onclick="clearAll()">Clear</button>
+  </div>
+
+  <div id="feed" class="feed">
+    <div class="empty-zone">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+      <span>Waiting for drops...</span>
     </div>
   </div>
 
-  <div class="section">
-    <h2>From Laptop</h2>
-    <div id="list" class="list">
-      <div class="empty">Waiting for drops from your laptop...</div>
+  <div class="composer">
+    <div class="input-pill">
+      <input type="text" id="sendText" placeholder="Type or paste text..." onkeydown="if(event.key==='Enter')sendTextToLaptop()" />
+      <button class="send-circle" onclick="sendTextToLaptop()" aria-label="Send">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg>
+      </button>
     </div>
+
+    <label class="bottom-btn" id="bottomBtn">
+      <div class="bottom-fill" id="bottomFill"></div>
+      <span class="bottom-label" id="bottomLabel">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#30D158" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+        <span>Photos or Files</span>
+      </span>
+      <input type="file" id="fileInput" multiple onchange="uploadFiles(this)">
+    </label>
   </div>
 
 <script>
@@ -949,22 +983,36 @@ fn build_mobile_html() -> &'static str {
   }
 
   let lastJson = "";
+  let sentTimer = null;
+
   function formatBytes(bytes) {
     if (bytes < 1024) return bytes + " B";
     if (bytes < 1048576) return (bytes / 1024).toFixed(1) + " KB";
-    return (bytes / 1048576).toFixed(2) + " MB";
+    return (bytes / 1048576).toFixed(1) + " MB";
   }
   function escapeHtml(str) {
     return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   }
   function isImage(name) {
-    return /\.(png|jpe?g|webp|gif)$/i.test(name);
+    return /\.(png|jpe?g|webp|gif|heic)$/i.test(name);
+  }
+
+  function showSentState() {
+    const btn = document.getElementById("bottomBtn");
+    const fill = document.getElementById("bottomFill");
+    const label = document.getElementById("bottomLabel");
+    btn.classList.remove("uploading");
+    fill.style.width = "0%";
+    label.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#30D158" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg><span>Sent</span>';
+    if (sentTimer) clearTimeout(sentTimer);
+    sentTimer = setTimeout(() => {
+      label.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#30D158" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg><span>Photos or Files</span>';
+    }, 2000);
   }
 
   async function sendTextToLaptop() {
-    const ta = document.getElementById("sendText");
-    const btn = document.getElementById("sendTextBtn");
-    const text = ta.value;
+    const input = document.getElementById("sendText");
+    const text = input.value;
     if (!text.trim()) return;
     try {
       const res = await fetch("/api/upload-text", {
@@ -978,13 +1026,8 @@ fn build_mobile_html() -> &'static str {
       }
       if (res.ok) {
         hideBanner();
-        ta.value = "";
-        btn.textContent = "Sent";
-        btn.classList.add("success");
-        setTimeout(() => {
-          btn.textContent = "Send Text";
-          btn.classList.remove("success");
-        }, 1600);
+        input.value = "";
+        showSentState();
       }
     } catch {
       showBanner("Can't reach PC — please re-scan the QR code.");
@@ -1012,11 +1055,11 @@ fn build_mobile_html() -> &'static str {
   async function uploadFiles(input) {
     const files = Array.from(input.files || []);
     if (!files.length) return;
-    const wrap = document.getElementById("progressWrap");
-    const fill = document.getElementById("progressFill");
-    const text = document.getElementById("progressText");
-    wrap.classList.add("show");
+    const btn = document.getElementById("bottomBtn");
+    const fill = document.getElementById("bottomFill");
+    const label = document.getElementById("bottomLabel");
 
+    btn.classList.add("uploading");
     const totalBytes = files.reduce((s, f) => s + f.size, 0) || 1;
     let uploadedBefore = 0;
 
@@ -1025,23 +1068,20 @@ fn build_mobile_html() -> &'static str {
         const f = files[i];
         await uploadSingleFile(f, (loaded) => {
           const pct = Math.min(99, Math.round(((uploadedBefore + loaded) / totalBytes) * 100));
-          fill.style.transform = `scaleX(${pct / 100})`;
-          text.textContent = files.length > 1
+          fill.style.width = pct + "%";
+          label.textContent = files.length > 1
             ? `Uploading ${files.length} items · ${pct}%`
             : `Uploading · ${pct}%`;
         });
         uploadedBefore += f.size;
       }
       hideBanner();
-      fill.style.transform = "scaleX(1)";
-      text.textContent = "Sent!";
-      setTimeout(() => {
-        wrap.classList.remove("show");
-        fill.style.transform = "scaleX(0)";
-      }, 1500);
+      fill.style.width = "100%";
+      setTimeout(() => showSentState(), 180);
     } catch (err) {
-      wrap.classList.remove("show");
-      fill.style.transform = "scaleX(0)";
+      btn.classList.remove("uploading");
+      fill.style.width = "0%";
+      label.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#30D158" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg><span>Photos or Files</span>';
       showBanner(err === "401"
         ? "Session expired — please re-scan the QR code."
         : "Can't reach PC — please re-scan the QR code.");
@@ -1060,13 +1100,8 @@ fn build_mobile_html() -> &'static str {
       document.execCommand("copy");
       document.body.removeChild(ta);
     }
-    const orig = btn.textContent;
     btn.textContent = "Copied";
-    btn.classList.add("success");
-    setTimeout(() => {
-      btn.textContent = orig;
-      btn.classList.remove("success");
-    }, 1400);
+    setTimeout(() => { btn.textContent = "Copy"; }, 1400);
   }
 
   async function clearAll() {
@@ -1076,6 +1111,13 @@ fn build_mobile_html() -> &'static str {
     } catch {
       showBanner("Can't reach PC — please re-scan the QR code.");
     }
+  }
+
+  function fileTile(name, url) {
+    if (isImage(name)) {
+      return `<div class="tile"><img src="${url}" alt=""></div>`;
+    }
+    return '<div class="tile"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg></div>';
   }
 
   async function fetchItems() {
@@ -1090,53 +1132,50 @@ fn build_mobile_html() -> &'static str {
       if (text === lastJson) return;
       lastJson = text;
       const items = JSON.parse(text);
-      const list = document.getElementById("list");
+      const feed = document.getElementById("feed");
       if (!items.length) {
-        list.innerHTML = '<div class="empty">Waiting for drops from your laptop...</div>';
+        feed.innerHTML = '<div class="empty-zone"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span>Waiting for drops...</span></div>';
         return;
       }
-      list.innerHTML = "";
+      feed.innerHTML = "";
       for (const item of items) {
-        const card = document.createElement("div");
-        card.className = "card";
+        const row = document.createElement("div");
+        row.className = "drop-row";
         if (item.kind === "file") {
           const url = "/file/" + encodeURIComponent(item.filename) + "?token=" + encodeURIComponent(authToken);
-          const thumbHtml = isImage(item.filename)
-            ? `<img class="item-thumb" src="${url}" alt="">`
-            : "";
-          card.innerHTML = `
-            <div class="item-head">
-              ${thumbHtml}
-              <div class="item-info">
-                <div class="title">${escapeHtml(item.filename)}</div>
-                <div class="meta">${formatBytes(item.size)}</div>
-              </div>
+          const ext = item.filename.includes(".") ? item.filename.split(".").pop().toUpperCase() : "";
+          const sub = ext === "PDF" ? `PDF · ${formatBytes(item.size)}` : formatBytes(item.size);
+          row.innerHTML = `
+            ${fileTile(item.filename, url)}
+            <div class="row-text">
+              <div class="row-title">${escapeHtml(item.filename)}</div>
+              <div class="row-sub">${sub}</div>
             </div>
-            <a class="btn" href="${url}" download>Download</a>
+            <a class="action-pill" href="${url}" download>Save</a>
           `;
         } else {
-          const pre = document.createElement("div");
-          pre.className = "text-body";
-          pre.textContent = item.content;
-          const row = document.createElement("div");
-          row.className = "row";
+          let title = item.content;
+          let sub = "Text";
+          if (/^https?:\/\//i.test(item.content.trim())) {
+            try {
+              const u = new URL(item.content.trim());
+              sub = u.hostname.replace(/^www\./, "");
+            } catch {}
+          }
+          row.innerHTML = `
+            <div class="tile"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></div>
+            <div class="row-text">
+              <div class="row-title">${escapeHtml(title)}</div>
+              <div class="row-sub">${escapeHtml(sub)}</div>
+            </div>
+          `;
           const btn = document.createElement("button");
-          btn.className = "btn";
+          btn.className = "action-pill";
           btn.textContent = "Copy";
           btn.onclick = () => copyText(btn, item.content);
           row.appendChild(btn);
-          if (/^https?:\/\//i.test(item.content.trim())) {
-            const link = document.createElement("a");
-            link.className = "btn secondary";
-            link.href = item.content.trim();
-            link.target = "_blank";
-            link.textContent = "Open";
-            row.appendChild(link);
-          }
-          card.appendChild(pre);
-          card.appendChild(row);
         }
-        list.appendChild(card);
+        feed.appendChild(row);
       }
     } catch {
       showBanner("Can't reach PC — please re-scan the QR code.");
@@ -1146,7 +1185,7 @@ fn build_mobile_html() -> &'static str {
   setInterval(fetchItems, 1500);
 </script>
 </body>
-</html>"#
+</html>"##
 }
 
 fn build_server_info(url: &str) -> ServerInfo {
