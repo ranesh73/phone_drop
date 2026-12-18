@@ -3,7 +3,7 @@
 use qrcode::render::svg;
 use qrcode::QrCode;
 use serde::{Deserialize, Serialize};
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
@@ -292,11 +292,15 @@ fn sanitize_filename(raw: &str) -> Option<String> {
     Some(trimmed.to_string())
 }
 
-fn unique_dest_path(dir: &Path, original_name: &str) -> Option<(String, PathBuf)> {
+fn create_unique_file(dir: &Path, original_name: &str) -> Option<(String, PathBuf, File)> {
     let sanitized = sanitize_filename(original_name)?;
     let candidate = dir.join(&sanitized);
-    if !candidate.exists() {
-        return Some((sanitized, candidate));
+    if let Ok(f) = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&candidate)
+    {
+        return Some((sanitized, candidate, f));
     }
 
     let stem = Path::new(&sanitized)
@@ -312,8 +316,8 @@ fn unique_dest_path(dir: &Path, original_name: &str) -> Option<(String, PathBuf)
     for i in 1..10000 {
         let name = format!("{} ({}){}", stem, i, ext);
         let path = dir.join(&name);
-        if !path.exists() {
-            return Some((name, path));
+        if let Ok(f) = OpenOptions::new().write(true).create_new(true).open(&path) {
+            return Some((name, path, f));
         }
     }
     None
@@ -418,7 +422,17 @@ fn bind_server() -> Option<(Server, u16)> {
 
 fn start_web_server(server: Server, state: Arc<Mutex<SharedState>>, app: AppHandle) {
     thread::spawn(move || {
-        for mut request in server.incoming_requests() {
+        for request in server.incoming_requests() {
+            let state = Arc::clone(&state);
+            let app = app.clone();
+            thread::spawn(move || {
+                handle_http_request(request, state, app);
+            });
+        }
+    });
+}
+
+fn handle_http_request(mut request: Request, state: Arc<Mutex<SharedState>>, app: AppHandle) {
             let url = request.url().to_string();
             let path_only = url.split('?').next().unwrap_or(&url);
             let method = request.method().clone();
@@ -435,7 +449,7 @@ fn start_web_server(server: Server, state: Arc<Mutex<SharedState>>, app: AppHand
                     Response::from_string("Unauthorized: missing or invalid pairing token")
                         .with_status_code(StatusCode(401)),
                 );
-                continue;
+                return;
             }
 
             match (method, path_only) {
@@ -531,24 +545,14 @@ fn start_web_server(server: Server, state: Arc<Mutex<SharedState>>, app: AppHand
                         .unwrap_or_else(|| format!("upload_{}.bin", now_secs()));
 
                     let received_dir = state.lock().unwrap().received_dir.clone();
-                    let Some((dest_name, dest_path)) = unique_dest_path(&received_dir, &raw_name)
+                    let Some((dest_name, dest_path, mut file)) =
+                        create_unique_file(&received_dir, &raw_name)
                     else {
                         let _ = request.respond(
                             Response::from_string("Invalid filename")
                                 .with_status_code(StatusCode(400)),
                         );
-                        continue;
-                    };
-
-                    let mut file = match File::create(&dest_path) {
-                        Ok(f) => f,
-                        Err(_) => {
-                            let _ = request.respond(
-                                Response::from_string("Failed to create file")
-                                    .with_status_code(StatusCode(500)),
-                            );
-                            continue;
-                        }
+                        return;
                     };
 
                     let mut buf = [0u8; 65536];
@@ -600,7 +604,7 @@ fn start_web_server(server: Server, state: Arc<Mutex<SharedState>>, app: AppHand
                             Response::from_string("File exceeds 500 MB limit")
                                 .with_status_code(StatusCode(413)),
                         );
-                        continue;
+                        return;
                     }
 
                     if io_err {
@@ -610,7 +614,7 @@ fn start_web_server(server: Server, state: Arc<Mutex<SharedState>>, app: AppHand
                             Response::from_string("Upload failed")
                                 .with_status_code(StatusCode(500)),
                         );
-                        continue;
+                        return;
                     }
 
                     state.lock().unwrap().add_received_file(dest_name.clone(), total);
@@ -632,7 +636,7 @@ fn start_web_server(server: Server, state: Arc<Mutex<SharedState>>, app: AppHand
                         let _ = request.respond(
                             Response::from_string("Not Found").with_status_code(StatusCode(404)),
                         );
-                        continue;
+                        return;
                     };
 
                     let file_path = state.lock().unwrap().drops_dir.join(&safe_name);
@@ -649,7 +653,7 @@ fn start_web_server(server: Server, state: Arc<Mutex<SharedState>>, app: AppHand
                                 Header::from_bytes("Content-Disposition", disp.as_bytes()).unwrap();
                             let _ = request
                                 .respond(Response::from_file(file).with_header(h1).with_header(h2));
-                            continue;
+                            return;
                         }
                     }
                     let _ = request.respond(
@@ -662,8 +666,6 @@ fn start_web_server(server: Server, state: Arc<Mutex<SharedState>>, app: AppHand
                     );
                 }
             }
-        }
-    });
 }
 
 fn build_mobile_html() -> &'static str {
@@ -1660,7 +1662,8 @@ fn main() {
                             .file_name()
                             .and_then(|n| n.to_str())
                             .unwrap_or("file");
-                        if let Some((dest_name, dest_path)) = unique_dest_path(&drops_dir, orig_name)
+                        if let Some((dest_name, dest_path, _)) =
+                            create_unique_file(&drops_dir, orig_name)
                         {
                             if fs::copy(src_path, &dest_path).is_ok() {
                                 let size = fs::metadata(&dest_path).map(|m| m.len()).unwrap_or(0);
