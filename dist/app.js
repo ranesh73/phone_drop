@@ -108,20 +108,20 @@ async function showOrb() {
 }
 
 async function showMenu() {
-  hideAllViews();
   await invoke("set_window_size", { width: 204, height: 210 });
+  hideAllViews();
   menu.style.display = "flex";
   menu.classList.add("open");
 }
 
 async function showQr() {
   const info = await invoke("get_server_info");
+  await invoke("set_window_size", { width: 340, height: 456 });
   hideAllViews();
   qrBox.innerHTML = info.qr_svg;
   recentBody.style.display = "none";
   qrBody.style.display = "flex";
   segIndicator.style.transform = "translateX(70px)";
-  await invoke("set_window_size", { width: 340, height: 430 });
   recentPanel.style.display = "flex";
   recentPanel.classList.add("open");
 }
@@ -150,6 +150,7 @@ function getTypeBadge(item) {
 
 async function showRecent() {
   const items = await invoke("get_received_items");
+  await invoke("set_window_size", { width: 340, height: 410 });
   hideAllViews();
   qrBody.style.display = "none";
   recentBody.style.display = "flex";
@@ -252,7 +253,6 @@ async function showRecent() {
     }
   }
 
-  await invoke("set_window_size", { width: 340, height: 392 });
   recentPanel.style.display = "flex";
   recentPanel.classList.add("open");
 }
