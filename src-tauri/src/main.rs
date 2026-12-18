@@ -42,6 +42,10 @@ struct AppConfig {
     first_run_done: bool,
     #[serde(default)]
     muted: bool,
+    #[serde(default)]
+    orb_center_x: Option<i32>,
+    #[serde(default)]
+    orb_center_y: Option<i32>,
 }
 
 struct SharedState {
@@ -56,6 +60,8 @@ struct SharedState {
     is_first_run: bool,
     phone_connected_emitted: bool,
     muted: bool,
+    orb_center_x: Option<i32>,
+    orb_center_y: Option<i32>,
 }
 
 impl SharedState {
@@ -67,6 +73,8 @@ impl SharedState {
         base_url: String,
         is_first_run: bool,
         muted: bool,
+        orb_center_x: Option<i32>,
+        orb_center_y: Option<i32>,
     ) -> Self {
         Self {
             items: Vec::new(),
@@ -80,6 +88,8 @@ impl SharedState {
             is_first_run,
             phone_connected_emitted: false,
             muted,
+            orb_center_x,
+            orb_center_y,
         }
     }
 
@@ -215,6 +225,8 @@ fn load_or_create_config(config_path: &Path) -> (AppConfig, bool) {
         token: generate_token(),
         first_run_done: true,
         muted: false,
+        orb_center_x: None,
+        orb_center_y: None,
     };
     let _ = save_config(config_path, &cfg);
     (cfg, true)
@@ -1043,6 +1055,8 @@ fn regenerate_token(state: State<AppState>) -> ServerInfo {
         token: guard.token.clone(),
         first_run_done: true,
         muted: guard.muted,
+        orb_center_x: guard.orb_center_x,
+        orb_center_y: guard.orb_center_y,
     };
     let _ = save_config(&guard.config_path, &cfg);
     let url = guard.full_url();
@@ -1198,7 +1212,7 @@ fn get_received_thumbnail(state: State<AppState>, filename: String) -> Option<St
 }
 
 #[tauri::command]
-fn snap_to_edge(app: AppHandle) {
+fn snap_to_edge(app: AppHandle, state: State<AppState>) {
     if let Some(win) = app.get_webview_window("main") {
         let scale = win.scale_factor().unwrap_or(1.0);
         if let (Ok(Some(monitor)), Ok(pos), Ok(size)) =
@@ -1222,6 +1236,19 @@ fn snap_to_edge(app: AppHandle) {
             if new_x != pos.x {
                 let _ = win.set_position(tauri::PhysicalPosition::new(new_x, pos.y));
             }
+            let cx = new_x + (size.width as i32) / 2;
+            let cy = pos.y + (size.height as i32) / 2;
+            let mut guard = state.0.lock().unwrap();
+            guard.orb_center_x = Some(cx);
+            guard.orb_center_y = Some(cy);
+            let cfg = AppConfig {
+                token: guard.token.clone(),
+                first_run_done: true,
+                muted: guard.muted,
+                orb_center_x: guard.orb_center_x,
+                orb_center_y: guard.orb_center_y,
+            };
+            let _ = save_config(&guard.config_path, &cfg);
         }
     }
 }
@@ -1255,6 +1282,8 @@ fn main() {
         base_url,
         is_first_run,
         initial_muted,
+        cfg.orb_center_x,
+        cfg.orb_center_y,
     )));
     let shared_for_server = Arc::clone(&shared);
     let shared_for_drop = Arc::clone(&shared);
@@ -1284,6 +1313,40 @@ fn main() {
             quit_app
         ])
         .setup(move |app| {
+            if let Some(win) = app.get_webview_window("main") {
+                let scale = win.scale_factor().unwrap_or(1.0);
+                if let (Ok(Some(monitor)), Ok(size)) = (win.primary_monitor(), win.outer_size()) {
+                    let mon_pos = monitor.position();
+                    let mon_size = monitor.size();
+                    let margin = (12.0 * scale).round() as i32;
+                    let mut guard = shared_for_server.lock().unwrap();
+                    let (cx, cy) = match (guard.orb_center_x, guard.orb_center_y) {
+                        (Some(x), Some(y)) => (
+                            x.clamp(mon_pos.x + (size.width as i32) / 2, mon_pos.x + mon_size.width as i32 - (size.width as i32) / 2),
+                            y.clamp(mon_pos.y + (size.height as i32) / 2, mon_pos.y + mon_size.height as i32 - (size.height as i32) / 2),
+                        ),
+                        _ => {
+                            let default_cx = mon_pos.x + mon_size.width as i32 - (size.width as i32) / 2 - margin;
+                            let default_cy = mon_pos.y + (mon_size.height as i32) / 2;
+                            guard.orb_center_x = Some(default_cx);
+                            guard.orb_center_y = Some(default_cy);
+                            let cfg = AppConfig {
+                                token: guard.token.clone(),
+                                first_run_done: true,
+                                muted: guard.muted,
+                                orb_center_x: guard.orb_center_x,
+                                orb_center_y: guard.orb_center_y,
+                            };
+                            let _ = save_config(&guard.config_path, &cfg);
+                            (default_cx, default_cy)
+                        }
+                    };
+                    let _ = win.set_position(tauri::PhysicalPosition::new(
+                        cx - (size.width as i32) / 2,
+                        cy - (size.height as i32) / 2,
+                    ));
+                }
+            }
             start_web_server(server, shared_for_server, app.handle().clone());
 
             let toggle_item = MenuItemBuilder::with_id("toggle", "Show / Hide Orb").build(app)?;
@@ -1339,6 +1402,8 @@ fn main() {
                             token: guard.token.clone(),
                             first_run_done: true,
                             muted: guard.muted,
+                            orb_center_x: guard.orb_center_x,
+                            orb_center_y: guard.orb_center_y,
                         };
                         let _ = save_config(&guard.config_path, &cfg);
                         drop(guard);
@@ -1352,6 +1417,8 @@ fn main() {
                             token: guard.token.clone(),
                             first_run_done: true,
                             muted: new_muted,
+                            orb_center_x: guard.orb_center_x,
+                            orb_center_y: guard.orb_center_y,
                         };
                         let _ = save_config(&guard.config_path, &cfg);
                         drop(guard);

@@ -484,6 +484,9 @@
     padding: 12px;
     border-radius: 16px;
     line-height: 0;
+    display: flex;
+    justify-content: center;
+    margin: 0 auto;
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
   }
 
@@ -634,38 +637,6 @@
     display: flex;
   }
 
-  .sound-row {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    width: 100%;
-    margin-top: 2px;
-  }
-
-  .sound-pill {
-    flex: 1;
-    background: rgba(255, 255, 255, 0.08);
-    border: 0.5px solid rgba(255, 255, 255, 0.1);
-    color: rgba(255, 255, 255, 0.72);
-    font-size: 10.5px;
-    font-weight: 500;
-    padding: 5px 4px;
-    border-radius: 8px;
-    cursor: pointer;
-    text-align: center;
-    transition: background 0.18s ease, color 0.18s ease, transform 0.15s ease;
-  }
-
-  .sound-pill.active {
-    background: rgba(255, 255, 255, 0.22);
-    color: #FFFFFF;
-    border-color: rgba(255, 255, 255, 0.24);
-  }
-
-  .sound-pill:active {
-    transform: scale(0.96);
-  }
-
   .qr-close:hover {
     background: rgba(255, 255, 255, 0.22);
   }
@@ -675,8 +646,9 @@
     display: none;
     flex-direction: column;
     width: 288px;
-    max-height: 360px;
-    padding: 12px 12px 14px 12px;
+    height: auto;
+    min-height: fit-content;
+    padding: 18px;
     background: rgba(28, 28, 30, 0.62);
     backdrop-filter: blur(40px) saturate(180%);
     -webkit-backdrop-filter: blur(40px) saturate(180%);
@@ -687,7 +659,7 @@
       0 12px 28px rgba(0, 0, 0, 0.36);
     border-radius: 20px;
     color: #FFFFFF;
-    gap: 8px;
+    gap: 14px;
     animation: apple-pop 0.26s cubic-bezier(0.22, 1, 0.36, 1) forwards;
   }
 
@@ -920,16 +892,10 @@
           <button class="footer-btn" id="btnRecentFolder">Open Received Folder</button>
         </div>
       </div>
-      <div id="qrBody" class="tab-body" style="display:none;flex-direction:column;align-items:center;gap:10px;padding:4px 0 8px 0;">
+      <div id="qrBody" class="tab-body" style="display:none;flex-direction:column;align-items:center;gap:12px;width:100%;">
         <div class="qr-box" id="qrBox"></div>
-        <div class="sound-row" id="soundRow">
-          <button class="sound-pill" data-preset="airdrop">AirDrop</button>
-          <button class="sound-pill" data-preset="water">Water</button>
-          <button class="sound-pill" data-preset="marimba">Marimba</button>
-          <button class="sound-pill" data-preset="tick">Tick</button>
-        </div>
         <div style="font-size:10px;color:rgba(255,255,255,0.48);text-align:center;line-height:1.3;">Can't connect? Check Windows Firewall and allow Private/Public networks.</div>
-        <button class="footer-btn" id="btnRegenToken" style="width:100%;margin-top:2px;">Regenerate Token</button>
+        <button class="footer-btn" id="btnRegenToken" style="width:100%;">Regenerate Token</button>
       </div>
     </div>
 
@@ -974,25 +940,7 @@
   invoke("is_muted").then((m) => { isMuted = m; });
   listen("mute-changed", (e) => { isMuted = !!e.payload; });
 
-  let currentPreset = localStorage.getItem("phone_drop_sound_preset") || "airdrop";
-
-  function updateSoundPills() {
-    document.querySelectorAll(".sound-pill").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.preset === currentPreset);
-    });
-  }
-  updateSoundPills();
-
-  document.querySelectorAll(".sound-pill").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      currentPreset = btn.dataset.preset;
-      localStorage.setItem("phone_drop_sound_preset", currentPreset);
-      updateSoundPills();
-      playConnectSound();
-    });
-  });
-
-  function playTone(startFreq, endFreq, duration, delay = 0, gainVal = 0.08, useLowpass = false) {
+  function playTone(freq, duration, delay = 0, gainVal = 0.07) {
     if (isMuted) return;
     try {
       if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -1000,75 +948,25 @@
       const osc = audioCtx.createOscillator();
       const gain = audioCtx.createGain();
       osc.type = "sine";
-      osc.frequency.setValueAtTime(startFreq, now);
-      if (endFreq !== startFreq) {
-        osc.frequency.exponentialRampToValueAtTime(endFreq, now + duration);
-      }
+      osc.frequency.setValueAtTime(freq, now);
       gain.gain.setValueAtTime(0.0001, now);
       gain.gain.exponentialRampToValueAtTime(gainVal, now + 0.015);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
-
-      if (useLowpass) {
-        const filter = audioCtx.createBiquadFilter();
-        filter.type = "lowpass";
-        filter.frequency.setValueAtTime(1600, now);
-        osc.connect(filter);
-        filter.connect(gain);
-      } else {
-        osc.connect(gain);
-      }
+      osc.connect(gain);
       gain.connect(audioCtx.destination);
       osc.start(now);
       osc.stop(now + duration + 0.02);
     } catch {}
   }
 
-  const soundPresets = {
-    airdrop: {
-      connected: () => {
-        playTone(587.33, 587.33, 0.14, 0, 0.075);
-        playTone(880, 880, 0.24, 0.08, 0.075);
-      },
-      drop: () => {
-        playTone(587.33, 880, 0.18, 0, 0.07);
-      },
-    },
-    water: {
-      connected: () => {
-        playTone(420, 920, 0.14, 0, 0.08, true);
-      },
-      drop: () => {
-        playTone(420, 920, 0.14, 0, 0.075, true);
-      },
-    },
-    marimba: {
-      connected: () => {
-        playTone(523.25, 523.25, 0.22, 0, 0.075);
-        playTone(1046.5, 1046.5, 0.18, 0, 0.025);
-        playTone(659.25, 659.25, 0.22, 0.09, 0.075);
-        playTone(1318.5, 1318.5, 0.18, 0.09, 0.025);
-      },
-      drop: () => {
-        playTone(523.25, 659.25, 0.2, 0, 0.075);
-        playTone(1046.5, 1318.5, 0.16, 0, 0.025);
-      },
-    },
-    tick: {
-      connected: () => {
-        playTone(1100, 1100, 0.07, 0, 0.05);
-      },
-      drop: () => {
-        playTone(1100, 1100, 0.07, 0, 0.05);
-      },
-    },
-  };
-
   function playConnectSound() {
-    (soundPresets[currentPreset] || soundPresets.airdrop).connected();
+    playTone(523.25, 0.14, 0, 0.07);
+    playTone(659.25, 0.22, 0.08, 0.07);
   }
 
   function playDropSound() {
-    (soundPresets[currentPreset] || soundPresets.airdrop).drop();
+    playTone(698.46, 0.12, 0, 0.08);
+    playTone(1046.5, 0.18, 0.06, 0.08);
   }
 
   function triggerSuccess() {
@@ -1119,7 +1017,7 @@
     recentBody.style.display = "none";
     qrBody.style.display = "flex";
     segIndicator.style.transform = "translateX(70px)";
-    await invoke("set_window_size", { width: 340, height: 404 });
+    await invoke("set_window_size", { width: 340, height: 430 });
     recentPanel.style.display = "flex";
     recentPanel.classList.add("open");
   }
