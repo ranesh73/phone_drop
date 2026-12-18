@@ -340,22 +340,64 @@ fn is_reserved_windows_name(name: &str) -> bool {
 }
 
 fn sanitize_filename(raw: &str) -> Option<String> {
-    if raw.contains(':') || raw.contains('\0') {
-        return None;
-    }
-    let base = Path::new(raw).file_name()?.to_str()?;
-    let trimmed = base.trim_end_matches(|c| c == '.' || c == ' ');
-    if trimmed.is_empty()
-        || trimmed == "."
-        || trimmed == ".."
-        || trimmed.contains(':')
-        || trimmed.contains('/')
-        || trimmed.contains('\\')
-        || is_reserved_windows_name(trimmed)
+    if raw.is_empty()
+        || raw.contains(':')
+        || raw.contains('\0')
+        || raw.contains('/')
+        || raw.contains('\\')
+        || raw.ends_with('.')
+        || raw.ends_with(' ')
     {
         return None;
     }
-    Some(trimmed.to_string())
+    let base = Path::new(raw).file_name()?.to_str()?;
+    if base != raw
+        || base.is_empty()
+        || base == "."
+        || base == ".."
+        || is_reserved_windows_name(base)
+    {
+        return None;
+    }
+    Some(base.to_string())
+}
+
+fn content_type_for_extension(filename: &str) -> &'static str {
+    let ext = Path::new(filename)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase());
+    match ext.as_deref() {
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        Some("heic") => "image/heic",
+        Some("bmp") => "image/bmp",
+        Some("avif") => "image/avif",
+        Some("pdf") => "application/pdf",
+        Some("txt") | Some("md") | Some("csv") => "text/plain; charset=utf-8",
+        Some("json") => "application/json",
+        Some("mp3") => "audio/mpeg",
+        Some("wav") => "audio/wav",
+        Some("mp4") => "video/mp4",
+        Some("mov") => "video/quicktime",
+        Some("docx") => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        Some("xlsx") => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        Some("pptx") => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        _ => "application/octet-stream",
+    }
+}
+
+fn is_inline_image(filename: &str) -> bool {
+    let ext = Path::new(filename)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase());
+    matches!(
+        ext.as_deref(),
+        Some("png" | "jpg" | "jpeg" | "webp" | "gif" | "heic" | "bmp" | "avif")
+    )
 }
 
 fn create_unique_file(dir: &Path, original_name: &str) -> Option<(String, PathBuf, File)> {
@@ -804,17 +846,33 @@ fn handle_http_request(mut request: Request, state: Arc<Mutex<SharedState>>, app
                     let file_path = state.lock().unwrap().drops_dir.join(&safe_name);
                     if file_path.is_file() {
                         if let Ok(file) = File::open(&file_path) {
+                            let want_inline =
+                                extract_query_param(&url, "inline").as_deref() == Some("1")
+                                    && is_inline_image(&safe_name);
+                            let disp_kind = if want_inline { "inline" } else { "attachment" };
                             let disp = format!(
-                                "attachment; filename=\"{}\"",
+                                "{}; filename=\"{}\"",
+                                disp_kind,
                                 safe_name.replace('"', "_")
                             );
-                            let h1 =
-                                Header::from_bytes("Content-Type", "application/octet-stream")
-                                    .unwrap();
-                            let h2 =
-                                Header::from_bytes("Content-Disposition", disp.as_bytes()).unwrap();
-                            let _ = request
-                                .respond(Response::from_file(file).with_header(h1).with_header(h2));
+                            let ctype = content_type_for_extension(&safe_name);
+                            let mut resp = Response::from_file(file)
+                                .with_header(Header::from_bytes("Content-Type", ctype).unwrap())
+                                .with_header(
+                                    Header::from_bytes("Content-Disposition", disp.as_bytes())
+                                        .unwrap(),
+                                )
+                                .with_header(
+                                    Header::from_bytes("X-Content-Type-Options", "nosniff")
+                                        .unwrap(),
+                                );
+                            if want_inline {
+                                resp = resp.with_header(
+                                    Header::from_bytes("Content-Security-Policy", "sandbox")
+                                        .unwrap(),
+                                );
+                            }
+                            let _ = request.respond(resp);
                             return;
                         }
                     }
@@ -1298,7 +1356,7 @@ fn build_mobile_html() -> &'static str {
 
   function fileTile(name, url) {
     if (isImage(name)) {
-      return `<div class="tile"><img src="${url}" alt=""></div>`;
+      return `<div class="tile"><img src="${url}&inline=1" alt=""></div>`;
     }
     return '<div class="tile"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg></div>';
   }
@@ -1501,9 +1559,7 @@ fn reveal_received_file(state: State<AppState>, id: u64) {
     let Some((_safe_name, canon_path)) = found else {
         return;
     };
-    let _ = Command::new("explorer")
-        .arg(format!("/select,{}", canon_path.to_string_lossy()))
-        .spawn();
+    let _ = opener::reveal(&canon_path);
 }
 
 #[tauri::command]
@@ -1828,4 +1884,60 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_filename_rejects_bad_inputs() {
+        assert_eq!(sanitize_filename("a:b.txt"), None);
+        assert_eq!(sanitize_filename("x.exe."), None);
+        assert_eq!(sanitize_filename("x.exe "), None);
+        assert_eq!(sanitize_filename("..\\..\\evil.txt"), None);
+        assert_eq!(sanitize_filename("../../evil.txt"), None);
+        assert_eq!(sanitize_filename("CON.txt"), None);
+        assert_eq!(sanitize_filename("nul"), None);
+        assert_eq!(sanitize_filename(""), None);
+        assert_eq!(sanitize_filename(".."), None);
+    }
+
+    #[test]
+    fn sanitize_filename_accepts_valid_inputs() {
+        assert_eq!(sanitize_filename("photo.jpg"), Some("photo.jpg".into()));
+        assert_eq!(
+            sanitize_filename("Trip itinerary.pdf"),
+            Some("Trip itinerary.pdf".into())
+        );
+    }
+
+    #[test]
+    fn inline_image_excludes_svg_and_html() {
+        assert!(is_inline_image("photo.png"));
+        assert!(is_inline_image("pic.JPG"));
+        assert!(is_inline_image("shot.heic"));
+        assert!(is_inline_image("anim.avif"));
+        assert!(!is_inline_image("vector.svg"));
+        assert!(!is_inline_image("page.html"));
+        assert!(!is_inline_image("doc.pdf"));
+    }
+
+    #[test]
+    fn content_types_are_extension_derived() {
+        assert_eq!(content_type_for_extension("a.png"), "image/png");
+        assert_eq!(content_type_for_extension("a.pdf"), "application/pdf");
+        assert_eq!(
+            content_type_for_extension("a.svg"),
+            "application/octet-stream"
+        );
+        assert_eq!(
+            content_type_for_extension("a.html"),
+            "application/octet-stream"
+        );
+        assert_eq!(
+            content_type_for_extension("a.unknown"),
+            "application/octet-stream"
+        );
+    }
 }
