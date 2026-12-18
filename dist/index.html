@@ -637,94 +637,6 @@
     display: flex;
   }
 
-  .pd-menu-checkbox {
-    display: none;
-  }
-
-  .pd-menu-toggle {
-    position: relative;
-    width: 20px;
-    height: calc(2px * 3 + 5px * 2);
-    cursor: pointer;
-    display: block;
-  }
-
-  .pd-menu-bar {
-    position: absolute;
-    left: 0;
-    right: 0;
-    height: 2px;
-    border-radius: 1px;
-    background: rgba(255, 255, 255, 0.85);
-    opacity: 1;
-    transition: none 0.35s cubic-bezier(0.5, -0.35, 0.35, 1.5) 0s;
-  }
-
-  .pd-menu-toggle:hover .pd-menu-bar {
-    background: #ffffff;
-  }
-
-  .pd-menu-bar--top {
-    bottom: calc(50% + 5px + 1px);
-    transition-property: bottom, transform;
-    transition-delay: 0.35s, 0s;
-  }
-
-  .pd-menu-bar--middle {
-    top: calc(50% - 1px);
-    transition-property: opacity;
-    transition-delay: 0.35s;
-  }
-
-  .pd-menu-bar--bottom {
-    top: calc(50% + 5px + 1px);
-    transition-property: top, transform;
-    transition-delay: 0.35s, 0s;
-  }
-
-  .pd-menu-checkbox:checked + .pd-menu-toggle .pd-menu-bar--top {
-    bottom: calc(50% - 1px);
-    transform: rotate(135deg);
-    transition-delay: 0s, 0.35s;
-  }
-
-  .pd-menu-checkbox:checked + .pd-menu-toggle .pd-menu-bar--middle {
-    opacity: 0;
-    transition-duration: 0s;
-    transition-delay: 0.35s;
-  }
-
-  .pd-menu-checkbox:checked + .pd-menu-toggle .pd-menu-bar--bottom {
-    top: calc(50% - 1px);
-    transform: rotate(225deg);
-    transition-delay: 0s, 0.35s;
-  }
-
-  .quick-settings {
-    display: none;
-    flex-direction: column;
-    gap: 8px;
-    padding: 10px;
-    background: rgba(255, 255, 255, 0.06);
-    border: 0.5px solid rgba(255, 255, 255, 0.12);
-    border-radius: 14px;
-    animation: apple-tab 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-  }
-
-  .quick-settings.open {
-    display: flex;
-  }
-
-  .qs-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    font-size: 12px;
-    font-weight: 500;
-    color: rgba(255, 255, 255, 0.9);
-    padding: 2px 2px;
-  }
-
   .qr-close:hover {
     background: rgba(255, 255, 255, 0.22);
   }
@@ -809,6 +721,22 @@
 
   .recent-close:hover {
     background: rgba(255, 255, 255, 0.22);
+  }
+
+  .recent-close svg,
+  .recent-close .close-icon {
+    display: inline-block;
+    transition: transform 0.25s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  .recent-close:hover svg,
+  .recent-close:hover .close-icon {
+    transform: rotate(90deg);
+  }
+
+  .recent-close:active svg,
+  .recent-close:active .close-icon {
+    transform: rotate(90deg) scale(0.9);
   }
 
   .recent-list {
@@ -972,25 +900,7 @@
           </div>
           <span class="conn-dot" id="connDot" title="Phone connected"></span>
         </div>
-        <div style="display:flex;align-items:center;gap:10px;">
-          <div class="pd-menu-toggle-wrap">
-            <input type="checkbox" id="pd-menu-checkbox" class="pd-menu-checkbox" />
-            <label for="pd-menu-checkbox" class="pd-menu-toggle" aria-label="Toggle Quick Settings">
-              <div class="pd-menu-bar pd-menu-bar--top"></div>
-              <div class="pd-menu-bar pd-menu-bar--middle"></div>
-              <div class="pd-menu-bar pd-menu-bar--bottom"></div>
-            </label>
-          </div>
-          <button class="recent-close" id="btnRecentClose">✕</button>
-        </div>
-      </div>
-      <div id="quickSettings" class="quick-settings">
-        <div class="qs-row">
-          <span>Mute Sounds</span>
-          <input type="checkbox" id="qsMuteCheck" style="accent-color:#30D158;width:15px;height:15px;cursor:pointer;" />
-        </div>
-        <button class="footer-btn" id="qsOpenFolder">Open Received Folder</button>
-        <button class="footer-btn" id="qsClearDrops" style="color:#FF453A;">Clear Recent Drops</button>
+        <button class="recent-close" id="btnRecentClose"><span class="close-icon">✕</span></button>
       </div>
       <div id="recentBody" class="tab-body" style="display:flex;flex-direction:column;gap:8px;">
         <div class="recent-list" id="recentList"></div>
@@ -1043,38 +953,8 @@
   let isMuted = false;
   let ctxItem = null;
 
-  const pdMenuCheckbox = document.getElementById("pd-menu-checkbox");
-  const quickSettings = document.getElementById("quickSettings");
-  const qsMuteCheck = document.getElementById("qsMuteCheck");
-
-  invoke("is_muted").then((m) => {
-    isMuted = m;
-    qsMuteCheck.checked = m;
-  });
-  listen("mute-changed", (e) => {
-    isMuted = !!e.payload;
-    qsMuteCheck.checked = isMuted;
-  });
-
-  pdMenuCheckbox.addEventListener("change", () => {
-    quickSettings.classList.toggle("open", pdMenuCheckbox.checked);
-  });
-
-  qsMuteCheck.addEventListener("change", () => {
-    isMuted = qsMuteCheck.checked;
-    invoke("set_muted", { muted: isMuted });
-  });
-
-  document.getElementById("qsOpenFolder").addEventListener("click", async () => {
-    await invoke("open_received_folder");
-  });
-
-  document.getElementById("qsClearDrops").addEventListener("click", async () => {
-    await invoke("clear_all_drops");
-    pdMenuCheckbox.checked = false;
-    quickSettings.classList.remove("open");
-    showRecent();
-  });
+  invoke("is_muted").then((m) => { isMuted = m; });
+  listen("mute-changed", (e) => { isMuted = !!e.payload; });
 
   function playTone(freq, duration, delay = 0, gainVal = 0.07) {
     if (isMuted) return;
@@ -1130,8 +1010,6 @@
     recentPanel.classList.remove("open");
     recentPanel.style.display = "none";
     itemCtxMenu.classList.remove("open");
-    pdMenuCheckbox.checked = false;
-    quickSettings.classList.remove("open");
   }
 
   async function showOrb() {
