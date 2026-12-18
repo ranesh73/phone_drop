@@ -1,0 +1,18 @@
+[package]
+name = "phone_drop"
+version = "0.1.0"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tiny_http = "0.12"
+local-ip-address = "0.6"
+qrcode = "0.14"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+arboard = "3.4"
+urlencoding = "2.1"
+getrandom = "0.2"

@@ -1,0 +1,988 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>phone_drop</title>
+<style>
+  @font-face {
+    font-family: "SF Pro Display";
+    src: url("fonts/SF-Pro-Display-Regular.otf") format("opentype");
+    font-weight: 400;
+    font-style: normal;
+  }
+  @font-face {
+    font-family: "SF Pro Display";
+    src: url("fonts/SF-Pro-Display-Medium.otf") format("opentype");
+    font-weight: 500;
+    font-style: normal;
+  }
+  @font-face {
+    font-family: "SF Pro Display";
+    src: url("fonts/SF-Pro-Display-Medium.otf") format("opentype");
+    font-weight: 600;
+    font-style: normal;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  html, body, button, span, div {
+    font-family: "SF Pro Display", -apple-system, BlinkMacSystemFont, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    background: transparent !important;
+    border: none !important;
+    outline: none !important;
+    overflow: hidden;
+  }
+
+  .stage {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* 52x52px iOS Frosted-Glass Orb */
+  .orb {
+    width: 52px;
+    height: 52px;
+    border-radius: 50%;
+    overflow: hidden;
+    white-space: nowrap;
+    background: rgba(20, 20, 22, 0.72);
+    backdrop-filter: blur(24px);
+    -webkit-backdrop-filter: blur(24px);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    cursor: grab;
+    opacity: 0.6;
+    will-change: width, transform, opacity, background-color;
+    transition:
+      width 0.48s cubic-bezier(0.32, 0.72, 0, 1),
+      background-color 0.38s cubic-bezier(0.32, 0.72, 0, 1),
+      box-shadow 0.35s ease,
+      opacity 0.24s ease,
+      transform 0.42s cubic-bezier(0.34, 1.56, 0.64, 1),
+      border-color 0.28s ease;
+  }
+
+  .orb:hover,
+  .orb.drag-over,
+  .orb.transferring,
+  .orb.success,
+  .orb.connected {
+    opacity: 1;
+  }
+
+  /* Dynamic Island Connected Capsule */
+  .orb.connected {
+    width: 168px;
+    height: 52px;
+    border-radius: 999px;
+    background: #30D158;
+    border: 1.5px solid #30D158;
+    box-shadow: 0 8px 28px rgba(48, 209, 88, 0.45);
+    transition:
+      width 0.52s cubic-bezier(0.22, 1.28, 0.36, 1),
+      background-color 0.35s ease,
+      box-shadow 0.4s ease;
+  }
+
+  .icon-drop-layer,
+  .connected-label {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    will-change: transform, opacity;
+  }
+
+  .icon-drop-layer {
+    opacity: 1;
+    transform: scale(1);
+    transition: transform 0.28s cubic-bezier(0.32, 0.72, 0, 1) 0.08s, opacity 0.28s cubic-bezier(0.32, 0.72, 0, 1) 0.08s;
+  }
+
+  .orb.connected .icon-drop-layer {
+    opacity: 0;
+    transform: scale(0.82);
+    transition: transform 0.18s ease, opacity 0.18s ease;
+  }
+
+  .connected-label {
+    color: #FFFFFF;
+    font-size: 13.5px;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+    white-space: nowrap;
+    gap: 7px;
+    opacity: 0;
+    transform: scale(0.82);
+    transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  .orb.connected .connected-label {
+    opacity: 1;
+    transform: scale(1);
+    transition: transform 0.28s cubic-bezier(0.32, 0.72, 0, 1) 0.09s, opacity 0.28s cubic-bezier(0.32, 0.72, 0, 1) 0.09s;
+  }
+
+  .orb:active {
+    cursor: grabbing;
+  }
+
+  /* Drag-over state */
+  .orb.drag-over {
+    transform: scale(1.12);
+    border-color: #FFFFFF;
+    box-shadow:
+      0 0 22px rgba(255, 255, 255, 0.45),
+      0 10px 28px rgba(0, 0, 0, 0.42);
+  }
+
+  /* Success / Sent / Received state */
+  .orb.success {
+    background: #30D158;
+    border-color: #30D158;
+    transform: scale(1.06);
+    box-shadow:
+      0 0 26px rgba(48, 209, 88, 0.62),
+      0 8px 24px rgba(0, 0, 0, 0.35);
+  }
+
+  /* Outward green ripple ring */
+  .ripple {
+    position: absolute;
+    width: 52px;
+    height: 52px;
+    border-radius: 50%;
+    border: 2px solid #30D158;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  /* Circular progress stroke */
+  .progress-ring {
+    position: absolute;
+    inset: -3px;
+    width: 58px;
+    height: 58px;
+    pointer-events: none;
+    opacity: 0;
+    transform: rotate(-90deg);
+    transition: opacity 0.15s ease;
+  }
+
+  .orb.transferring .progress-ring {
+    opacity: 1;
+  }
+
+  .progress-circle {
+    fill: none;
+    stroke: #FFFFFF;
+    stroke-width: 2.2;
+    stroke-linecap: round;
+    stroke-dasharray: 164;
+    stroke-dashoffset: 164;
+  }
+
+  .orb.transferring .progress-circle {
+    animation: progress-spin 0.45s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  }
+
+  @keyframes progress-spin {
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+
+  .orb.success .ripple {
+    animation: ripple-out 0.75s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
+
+  @keyframes ripple-out {
+    0% {
+      transform: scale(1);
+      opacity: 0.85;
+    }
+    100% {
+      transform: scale(1.52);
+      opacity: 0;
+    }
+  }
+
+  /* Icons inside orb */
+  .icon-drop {
+    width: 22px;
+    height: 22px;
+    color: #FFFFFF;
+    transition: opacity 0.2s ease, transform 0.2s ease;
+    pointer-events: none;
+  }
+
+  .orb.success .icon-drop {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+
+  .icon-check {
+    position: absolute;
+    width: 28px;
+    height: 28px;
+    pointer-events: none;
+    opacity: 0;
+  }
+
+  .orb.success .icon-check {
+    opacity: 1;
+  }
+
+  .check-path {
+    fill: none;
+    stroke: #FFFFFF;
+    stroke-width: 3.2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-dasharray: 42;
+    stroke-dashoffset: 42;
+  }
+
+  .orb.success .check-path {
+    animation: draw-check 0.38s cubic-bezier(0.22, 1, 0.36, 1) 0.08s forwards;
+  }
+
+  @keyframes draw-check {
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+
+  /* Right-click Context Menu */
+  .menu {
+    display: none;
+    flex-direction: column;
+    width: 184px;
+    background: rgba(24, 24, 28, 0.92);
+    backdrop-filter: blur(24px);
+    -webkit-backdrop-filter: blur(24px);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 14px;
+    padding: 6px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  }
+
+  .menu.open {
+    display: flex;
+  }
+
+  .menu-item {
+    background: transparent;
+    border: none;
+    color: #FFFFFF;
+    font-size: 13px;
+    font-weight: 500;
+    text-align: left;
+    padding: 8px 10px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background 0.15s ease;
+  }
+
+  .menu-item:hover {
+    background: rgba(255, 255, 255, 0.12);
+  }
+
+  .menu-item.danger {
+    color: #FF453A;
+  }
+
+  .menu-sep {
+    height: 1px;
+    background: rgba(255, 255, 255, 0.12);
+    margin: 4px 6px;
+  }
+
+  /* QR Code Panel */
+  .qr-panel {
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    width: 224px;
+    padding: 14px;
+    background: rgba(20, 20, 22, 0.88);
+    backdrop-filter: blur(24px);
+    -webkit-backdrop-filter: blur(24px);
+    border: 1.5px solid rgba(255, 255, 255, 0.22);
+    border-radius: 20px;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+    color: #FFFFFF;
+  }
+
+  .qr-panel.open {
+    display: flex;
+  }
+
+  .qr-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.92);
+    width: 100%;
+    text-align: center;
+    cursor: grab;
+  }
+
+  .qr-box {
+    background: #FFFFFF;
+    padding: 12px;
+    border-radius: 16px;
+    line-height: 0;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+  }
+
+  .qr-box svg {
+    width: 180px;
+    height: 180px;
+  }
+
+  .qr-url {
+    font-size: 11.5px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.6);
+    text-align: center;
+  }
+
+  .qr-close {
+    width: 100%;
+    padding: 7px;
+    border-radius: 10px;
+    border: none;
+    background: rgba(255, 255, 255, 0.14);
+    color: #FFFFFF;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .qr-close:hover {
+    background: rgba(255, 255, 255, 0.22);
+  }
+
+  /* Notification Badge Dot */
+  .badge {
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: #FF453A;
+    border: 1.5px solid #FFFFFF;
+    opacity: 0;
+    transform: scale(0.5);
+    transition: opacity 0.2s ease, transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+    pointer-events: none;
+  }
+
+  .badge.visible {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  .orb.success .badge,
+  .orb.transferring .badge {
+    opacity: 0;
+  }
+
+  /* Recent Drops Popover */
+  .recent-panel {
+    display: none;
+    flex-direction: column;
+    width: 288px;
+    max-height: 360px;
+    padding: 12px 12px 14px 12px;
+    background: rgba(20, 20, 22, 0.85);
+    backdrop-filter: blur(24px);
+    -webkit-backdrop-filter: blur(24px);
+    border: 1.5px solid rgba(255, 255, 255, 0.22);
+    border-radius: 20px;
+    color: #FFFFFF;
+    gap: 8px;
+    animation: apple-pop 0.26s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+
+  @keyframes apple-pop {
+    from {
+      opacity: 0;
+      transform: scale(0.92);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+
+  @keyframes apple-tab {
+    from {
+      opacity: 0;
+      transform: translateY(4px) scale(0.98);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  .tab-body {
+    animation: apple-tab 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+
+  .recent-panel.open {
+    display: flex;
+  }
+
+  .recent-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+    color: rgba(255, 255, 255, 0.92);
+    padding: 0 2px;
+    cursor: grab;
+  }
+
+  .recent-close {
+    background: rgba(255, 255, 255, 0.12);
+    border: none;
+    color: #FFFFFF;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    font-size: 12px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .recent-close:hover {
+    background: rgba(255, 255, 255, 0.22);
+  }
+
+  .recent-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    overflow-y: auto;
+    max-height: 230px;
+    padding-right: 2px;
+  }
+
+  .recent-empty {
+    text-align: center;
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.5);
+    padding: 24px 8px;
+  }
+
+  .recent-item {
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 12px;
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .recent-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .recent-name {
+    font-size: 12px;
+    font-weight: 500;
+    color: #FFFFFF;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1;
+  }
+
+  .recent-time {
+    font-size: 10px;
+    color: rgba(255, 255, 255, 0.5);
+    flex-shrink: 0;
+  }
+
+  .recent-actions {
+    display: flex;
+    gap: 6px;
+  }
+
+  .mini-btn {
+    background: rgba(255, 255, 255, 0.14);
+    border: none;
+    color: #FFFFFF;
+    font-size: 11px;
+    font-weight: 500;
+    padding: 4px 8px;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: background 0.18s ease, transform 0.15s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .mini-btn:hover {
+    background: rgba(255, 255, 255, 0.24);
+  }
+
+  .mini-btn:active,
+  .footer-btn:active {
+    transform: scale(0.96);
+  }
+
+  .recent-footer {
+    display: flex;
+    gap: 6px;
+    padding-top: 2px;
+  }
+
+  .footer-btn {
+    flex: 1;
+    padding: 7px;
+    border-radius: 10px;
+    border: none;
+    background: rgba(255, 255, 255, 0.14);
+    color: #FFFFFF;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .footer-btn:hover {
+    background: rgba(255, 255, 255, 0.22);
+  }
+</style>
+</head>
+<body>
+  <div class="stage">
+    <!-- Floating Orb -->
+    <div id="orb" class="orb" data-tauri-drag-region>
+      <div class="badge" id="badge"></div>
+      <div class="ripple"></div>
+      <svg class="progress-ring" viewBox="0 0 58 58">
+        <circle class="progress-circle" cx="29" cy="29" r="26" />
+      </svg>
+      <!-- Pure white drop/upload arrow icon -->
+      <div class="icon-drop-layer">
+        <svg class="icon-drop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 16V4" />
+          <path d="M7 9l5-5 5 5" />
+          <path d="M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2" />
+        </svg>
+      </div>
+      <!-- Animated pure white checkmark (no inner circle) -->
+      <svg class="icon-check" viewBox="0 0 32 32">
+        <path class="check-path" d="M7 16.5L13.2 22.5L25 9.5" />
+      </svg>
+      <span class="connected-label">
+        <svg width="17" height="17" viewBox="0 0 20 20" fill="none" style="flex-shrink:0;">
+          <circle cx="10" cy="10" r="9" fill="rgba(255, 255, 255, 0.24)" />
+          <path d="M6.2 10.3L8.8 12.9L14 7.3" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <span>Connected</span>
+      </span>
+    </div>
+
+    <!-- Context Menu -->
+    <div id="menu" class="menu">
+      <button class="menu-item" id="btnClipboard">Send Clipboard Text</button>
+      <button class="menu-item" id="btnQr">Show QR Code</button>
+      <button class="menu-item" id="btnReceived">Open Received Folder</button>
+      <button class="menu-item" id="btnClear">Clear All Drops</button>
+      <div class="menu-sep"></div>
+      <button class="menu-item danger" id="btnQuit">Quit</button>
+    </div>
+
+    <!-- Single Expanded Card (Recent Drops / QR Code) -->
+    <div id="recentPanel" class="recent-panel">
+      <div class="recent-header" data-tauri-drag-region>
+        <div style="display:flex;gap:6px;">
+          <button class="mini-btn" id="tabRecent" style="background:rgba(255,255,255,0.28);">Recent</button>
+          <button class="mini-btn" id="tabQr">QR Code</button>
+        </div>
+        <button class="recent-close" id="btnRecentClose">✕</button>
+      </div>
+      <div id="recentBody" class="tab-body" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="recent-list" id="recentList"></div>
+        <div class="recent-footer">
+          <button class="footer-btn" id="btnRecentFolder">Open Received Folder</button>
+        </div>
+      </div>
+      <div id="qrBody" class="tab-body" style="display:none;flex-direction:column;align-items:center;gap:8px;padding:4px 0;">
+        <div class="qr-box" id="qrBox"></div>
+        <div class="qr-url">Scan with your phone</div>
+        <div style="font-size:10px;color:rgba(255,255,255,0.48);text-align:center;line-height:1.3;">Can't connect? Check Windows Firewall and allow Private/Public networks.</div>
+        <button class="footer-btn" id="btnRegenToken" style="width:100%;margin-top:2px;">Regenerate Token</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+  const { invoke } = window.__TAURI__.core;
+  const { listen } = window.__TAURI__.event;
+
+  const orb = document.getElementById("orb");
+  const badge = document.getElementById("badge");
+  const menu = document.getElementById("menu");
+  const recentPanel = document.getElementById("recentPanel");
+  const recentBody = document.getElementById("recentBody");
+  const qrBody = document.getElementById("qrBody");
+  const tabRecent = document.getElementById("tabRecent");
+  const tabQr = document.getElementById("tabQr");
+  const recentList = document.getElementById("recentList");
+  const qrBox = document.getElementById("qrBox");
+
+  let resetTimer = null;
+  let downPos = null;
+  let audioCtx = null;
+
+  function playTone(freq, duration, delay = 0, gainVal = 0.045) {
+    try {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const now = audioCtx.currentTime + delay;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, now);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(gainVal, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + duration + 0.02);
+    } catch {}
+  }
+
+  function playConnectSound() {
+    playTone(587.33, 0.14, 0);
+    playTone(880, 0.22, 0.07);
+  }
+
+  function playDropSound() {
+    playTone(740, 0.12, 0, 0.04);
+  }
+
+  function triggerSuccess() {
+    orb.classList.remove("drag-over");
+    orb.classList.remove("success");
+    orb.classList.add("transferring");
+
+    if (resetTimer) clearTimeout(resetTimer);
+    setTimeout(() => {
+      orb.classList.remove("transferring");
+      void orb.offsetWidth;
+      orb.classList.add("success");
+
+      resetTimer = setTimeout(() => {
+        orb.classList.remove("success");
+      }, 1600);
+    }, 260);
+  }
+
+  function hideAllViews() {
+    orb.style.display = "none";
+    menu.classList.remove("open");
+    menu.style.display = "none";
+    recentPanel.classList.remove("open");
+    recentPanel.style.display = "none";
+  }
+
+  async function showOrb() {
+    hideAllViews();
+    orb.style.display = "flex";
+    await invoke("set_window_size", { width: 84, height: 84 });
+  }
+
+  async function showMenu() {
+    hideAllViews();
+    await invoke("set_window_size", { width: 204, height: 210 });
+    menu.style.display = "flex";
+    menu.classList.add("open");
+  }
+
+  async function showQr() {
+    const info = await invoke("get_server_info");
+    hideAllViews();
+    qrBox.innerHTML = info.qr_svg;
+    recentBody.style.display = "none";
+    qrBody.style.display = "flex";
+    tabQr.style.background = "rgba(255,255,255,0.28)";
+    tabRecent.style.background = "rgba(255,255,255,0.14)";
+    await invoke("set_window_size", { width: 308, height: 372 });
+    recentPanel.style.display = "flex";
+    recentPanel.classList.add("open");
+  }
+
+  function formatTime(ts) {
+    const d = new Date(ts * 1000);
+    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  }
+
+  async function showRecent() {
+    badge.classList.remove("visible");
+    const items = await invoke("get_received_items");
+    hideAllViews();
+    qrBody.style.display = "none";
+    recentBody.style.display = "flex";
+    tabRecent.style.background = "rgba(255,255,255,0.28)";
+    tabQr.style.background = "rgba(255,255,255,0.14)";
+    recentList.innerHTML = "";
+    if (!items.length) {
+      recentList.innerHTML = '<div class="recent-empty">No items received from phone yet.</div>';
+    } else {
+      for (const item of items) {
+        const card = document.createElement("div");
+        card.className = "recent-item";
+        const row = document.createElement("div");
+        row.className = "recent-row";
+        const name = document.createElement("div");
+        name.className = "recent-name";
+        const time = document.createElement("div");
+        time.className = "recent-time";
+        time.textContent = formatTime(item.timestamp);
+
+        const actions = document.createElement("div");
+        actions.className = "recent-actions";
+
+        if (item.kind === "file") {
+          name.textContent = "📄 " + item.filename;
+          const btnOpen = document.createElement("button");
+          btnOpen.className = "mini-btn";
+          btnOpen.textContent = "Open";
+          btnOpen.onclick = () => invoke("open_received_file", { filename: item.filename });
+
+          const btnFolder = document.createElement("button");
+          btnFolder.className = "mini-btn";
+          btnFolder.textContent = "Folder";
+          btnFolder.onclick = () => invoke("reveal_received_file", { filename: item.filename });
+
+          actions.appendChild(btnOpen);
+          actions.appendChild(btnFolder);
+        } else {
+          name.textContent = item.content;
+          const btnCopy = document.createElement("button");
+          btnCopy.className = "mini-btn";
+          btnCopy.textContent = "Copy";
+          btnCopy.onclick = async () => {
+            await invoke("copy_text_to_clipboard", { text: item.content });
+            btnCopy.textContent = "Copied!";
+            setTimeout(() => { btnCopy.textContent = "Copy"; }, 1000);
+          };
+          actions.appendChild(btnCopy);
+
+          if (/^https?:\/\//i.test(item.content.trim())) {
+            const btnLink = document.createElement("button");
+            btnLink.className = "mini-btn";
+            btnLink.textContent = "Open Link";
+            btnLink.onclick = () => invoke("open_url", { url: item.content.trim() });
+            actions.appendChild(btnLink);
+          }
+        }
+
+        row.appendChild(name);
+        row.appendChild(time);
+        card.appendChild(row);
+        card.appendChild(actions);
+        recentList.appendChild(card);
+      }
+    }
+
+    await invoke("set_window_size", { width: 308, height: 360 });
+    recentPanel.style.display = "flex";
+    recentPanel.classList.add("open");
+  }
+
+  // Click (without dragging) opens Recent Drops popover
+  orb.addEventListener("pointerdown", (e) => {
+    if (e.button === 0) downPos = { x: e.clientX, y: e.clientY };
+  });
+
+  orb.addEventListener("pointerup", (e) => {
+    if (e.button === 0 && downPos) {
+      const dx = Math.abs(e.clientX - downPos.x);
+      const dy = Math.abs(e.clientY - downPos.y);
+      downPos = null;
+      if (dx < 5 && dy < 5) {
+        showRecent();
+      }
+    }
+  });
+
+  // Right-click on orb opens quick actions menu
+  orb.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    showMenu();
+  });
+
+  // Double-click on orb opens QR code
+  orb.addEventListener("dblclick", (e) => {
+    e.preventDefault();
+    showQr();
+  });
+
+  // Dismiss menu on Escape or clicking outside
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") showOrb();
+  });
+
+  document.getElementById("btnClipboard").addEventListener("click", async () => {
+    await showOrb();
+    await invoke("send_clipboard_text");
+  });
+
+  document.getElementById("btnQr").addEventListener("click", () => {
+    showQr();
+  });
+
+  document.getElementById("btnReceived").addEventListener("click", async () => {
+    await invoke("open_received_folder");
+    await showOrb();
+  });
+
+  document.getElementById("btnClear").addEventListener("click", async () => {
+    await invoke("clear_all_drops");
+    await showOrb();
+  });
+
+  document.getElementById("btnQuit").addEventListener("click", () => {
+    invoke("quit_app");
+  });
+
+  document.getElementById("btnRecentClose").addEventListener("click", () => {
+    showOrb();
+  });
+
+  tabRecent.addEventListener("click", () => {
+    showRecent();
+  });
+
+  tabQr.addEventListener("click", () => {
+    showQr();
+  });
+
+  document.getElementById("btnRecentFolder").addEventListener("click", async () => {
+    await invoke("open_received_folder");
+    await showOrb();
+  });
+
+  document.getElementById("btnRegenToken").addEventListener("click", async () => {
+    const info = await invoke("regenerate_token");
+    qrBox.innerHTML = info.qr_svg;
+  });
+
+  listen("tray-show-qr", () => {
+    showQr();
+  });
+
+  invoke("take_first_run").then((isFirst) => {
+    if (isFirst) showQr();
+  });
+
+  window.addEventListener("blur", () => {
+    if (recentPanel.classList.contains("open") || menu.classList.contains("open")) {
+      showOrb();
+    }
+  });
+
+  // HTML5 drag-and-drop for dragged text / URLs
+  orb.addEventListener("dragover", (e) => {
+    if (e.dataTransfer && (e.dataTransfer.types.includes("text/plain") || e.dataTransfer.types.includes("text/uri-list"))) {
+      e.preventDefault();
+      orb.classList.add("drag-over");
+    }
+  });
+
+  orb.addEventListener("dragleave", () => {
+    orb.classList.remove("drag-over");
+  });
+
+  orb.addEventListener("drop", async (e) => {
+    if (!e.dataTransfer) return;
+    const text = e.dataTransfer.getData("text/plain") || e.dataTransfer.getData("text/uri-list");
+    if (text && text.trim()) {
+      e.preventDefault();
+      orb.classList.remove("drag-over");
+      await invoke("send_text", { text: text.trim() });
+    }
+  });
+
+  // Tauri native drag-and-drop visual feedback
+  listen("tauri://drag-enter", () => {
+    orb.classList.add("drag-over");
+  });
+
+  listen("tauri://drag-leave", () => {
+    orb.classList.remove("drag-over");
+  });
+
+  listen("tauri://drag-drop", () => {
+    orb.classList.remove("drag-over");
+  });
+
+  // Backend events for sent & received drops
+  listen("drop-sent", () => {
+    playDropSound();
+    triggerSuccess();
+  });
+
+  listen("drop-received", () => {
+    playDropSound();
+    badge.classList.add("visible");
+    triggerSuccess();
+  });
+
+  listen("phone-connected", async () => {
+    if (recentPanel.classList.contains("open") && qrBody.style.display === "flex") {
+      playConnectSound();
+      hideAllViews();
+      await invoke("set_window_size", { width: 220, height: 96 });
+      orb.style.display = "flex";
+      void orb.offsetWidth;
+      orb.classList.add("connected");
+
+      setTimeout(() => {
+        orb.classList.remove("connected");
+        setTimeout(() => {
+          invoke("set_window_size", { width: 84, height: 84 });
+        }, 520);
+      }, 2600);
+    }
+  });
+</script>
+</body>
+</html>

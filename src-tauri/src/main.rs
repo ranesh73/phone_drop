@@ -1,0 +1,1235 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use qrcode::render::svg;
+use qrcode::QrCode;
+use serde::{Deserialize, Serialize};
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::net::IpAddr;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{SystemTime, UNIX_EPOCH};
+use tauri::menu::{MenuBuilder, MenuItemBuilder};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, DragDropEvent, Emitter, LogicalSize, Manager, State, WindowEvent};
+use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
+
+const BASE_PORT: u16 = 5055;
+const MAX_FILE_BYTES: u64 = 500 * 1024 * 1024; // 500 MB
+const MAX_TEXT_BYTES: usize = 100 * 1024; // 100 KB
+
+#[derive(Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum DropItem {
+    File {
+        id: u64,
+        filename: String,
+        size: u64,
+        timestamp: u64,
+    },
+    Text {
+        id: u64,
+        content: String,
+        timestamp: u64,
+    },
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct AppConfig {
+    token: String,
+    first_run_done: bool,
+}
+
+struct SharedState {
+    items: Vec<DropItem>,
+    received_items: Vec<DropItem>,
+    next_id: u64,
+    drops_dir: PathBuf,
+    received_dir: PathBuf,
+    config_path: PathBuf,
+    token: String,
+    base_url: String,
+    is_first_run: bool,
+    phone_connected_emitted: bool,
+}
+
+impl SharedState {
+    fn new(
+        drops_dir: PathBuf,
+        received_dir: PathBuf,
+        config_path: PathBuf,
+        token: String,
+        base_url: String,
+        is_first_run: bool,
+    ) -> Self {
+        Self {
+            items: Vec::new(),
+            received_items: Vec::new(),
+            next_id: 1,
+            drops_dir,
+            received_dir,
+            config_path,
+            token,
+            base_url,
+            is_first_run,
+            phone_connected_emitted: false,
+        }
+    }
+
+    fn full_url(&self) -> String {
+        format!("{}/?token={}", self.base_url, self.token)
+    }
+
+    fn add_file(&mut self, filename: String, size: u64) {
+        let id = self.next_id;
+        self.next_id += 1;
+        let timestamp = now_secs();
+        self.items.insert(
+            0,
+            DropItem::File {
+                id,
+                filename,
+                size,
+                timestamp,
+            },
+        );
+    }
+
+    fn add_text(&mut self, content: String) {
+        let id = self.next_id;
+        self.next_id += 1;
+        let timestamp = now_secs();
+        self.items.insert(
+            0,
+            DropItem::Text {
+                id,
+                content,
+                timestamp,
+            },
+        );
+    }
+
+    fn add_received_file(&mut self, filename: String, size: u64) {
+        let id = self.next_id;
+        self.next_id += 1;
+        let timestamp = now_secs();
+        self.received_items.insert(
+            0,
+            DropItem::File {
+                id,
+                filename,
+                size,
+                timestamp,
+            },
+        );
+        self.received_items.truncate(10);
+    }
+
+    fn add_received_text(&mut self, content: String) {
+        let id = self.next_id;
+        self.next_id += 1;
+        let timestamp = now_secs();
+        self.received_items.insert(
+            0,
+            DropItem::Text {
+                id,
+                content,
+                timestamp,
+            },
+        );
+        self.received_items.truncate(10);
+    }
+
+    fn clear_all(&mut self) {
+        self.items.clear();
+        if let Ok(entries) = fs::read_dir(&self.drops_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_file() {
+                    let _ = fs::remove_file(path);
+                }
+            }
+        }
+    }
+}
+
+struct AppState(Arc<Mutex<SharedState>>);
+
+#[derive(Serialize)]
+struct ServerInfo {
+    url: String,
+    qr_svg: String,
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn generate_token() -> String {
+    let mut bytes = [0u8; 16];
+    let _ = getrandom::getrandom(&mut bytes);
+    bytes.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn load_or_create_config(config_path: &Path) -> (AppConfig, bool) {
+    if let Ok(data) = fs::read_to_string(config_path) {
+        if let Ok(mut cfg) = serde_json::from_str::<AppConfig>(&data) {
+            if cfg.token.len() == 32 {
+                let is_first = !cfg.first_run_done;
+                if is_first {
+                    cfg.first_run_done = true;
+                    let _ = save_config(config_path, &cfg);
+                }
+                return (cfg, is_first);
+            }
+        }
+    }
+    let cfg = AppConfig {
+        token: generate_token(),
+        first_run_done: true,
+    };
+    let _ = save_config(config_path, &cfg);
+    (cfg, true)
+}
+
+fn save_config(config_path: &Path, cfg: &AppConfig) -> std::io::Result<()> {
+    if let Some(parent) = config_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let json = serde_json::to_string_pretty(cfg).unwrap_or_default();
+    fs::write(config_path, json)
+}
+
+fn exe_dir() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn get_subdir(name: &str) -> PathBuf {
+    let dir = exe_dir().join(name);
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
+
+fn is_reserved_windows_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
+    matches!(
+        stem.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+fn sanitize_filename(raw: &str) -> Option<String> {
+    let base = Path::new(raw).file_name()?.to_str()?;
+    let trimmed = base.trim_end_matches(|c| c == '.' || c == ' ');
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." || is_reserved_windows_name(trimmed)
+    {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+fn unique_dest_path(dir: &Path, original_name: &str) -> Option<(String, PathBuf)> {
+    let sanitized = sanitize_filename(original_name)?;
+    let candidate = dir.join(&sanitized);
+    if !candidate.exists() {
+        return Some((sanitized, candidate));
+    }
+
+    let stem = Path::new(&sanitized)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("file");
+    let ext = Path::new(&sanitized)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| format!(".{}", e))
+        .unwrap_or_default();
+
+    for i in 1..10000 {
+        let name = format!("{} ({}){}", stem, i, ext);
+        let path = dir.join(&name);
+        if !path.exists() {
+            return Some((name, path));
+        }
+    }
+    None
+}
+
+fn extract_query_param(url: &str, key: &str) -> Option<String> {
+    let query = url.split_once('?')?.1;
+    for pair in query.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            if k == key {
+                return Some(
+                    urlencoding::decode(v)
+                        .map(|s| s.into_owned())
+                        .unwrap_or_else(|_| v.to_string()),
+                );
+            }
+        }
+    }
+    None
+}
+
+fn extract_token(request: &Request, url: &str) -> Option<String> {
+    if let Some(tok) = extract_query_param(url, "token") {
+        return Some(tok);
+    }
+    for h in request.headers() {
+        if h.field.equiv("X-PhoneDrop-Token") {
+            return Some(h.value.as_str().trim().to_string());
+        }
+        if h.field.equiv("Authorization") {
+            let val = h.value.as_str().trim();
+            if let Some(bearer) = val.strip_prefix("Bearer ") {
+                return Some(bearer.trim().to_string());
+            }
+        }
+    }
+    None
+}
+
+fn pick_best_lan_ip() -> String {
+    if let Ok(ifaces) = local_ip_address::list_afinet_netifas() {
+        let mut best_192: Option<String> = None;
+        let mut best_other: Option<String> = None;
+
+        for (name, ip) in ifaces {
+            if let IpAddr::V4(v4) = ip {
+                if v4.is_loopback() || v4.is_link_local() || !v4.is_private() {
+                    continue;
+                }
+                let lower = name.to_ascii_lowercase();
+                if lower.contains("wsl")
+                    || lower.contains("hyper-v")
+                    || lower.contains("vethernet")
+                    || lower.contains("virtualbox")
+                    || lower.contains("vbox")
+                    || lower.contains("vmware")
+                    || lower.contains("docker")
+                    || lower.contains("tailscale")
+                    || lower.contains("zerotier")
+                    || lower.contains("vpn")
+                    || lower.contains("loopback")
+                {
+                    continue;
+                }
+                let s = v4.to_string();
+                if v4.octets()[0] == 192 && v4.octets()[1] == 168 {
+                    if best_192.is_none() {
+                        best_192 = Some(s);
+                    }
+                } else if best_other.is_none() {
+                    best_other = Some(s);
+                }
+            }
+        }
+
+        if let Some(ip) = best_192.or(best_other) {
+            return ip;
+        }
+    }
+
+    local_ip_address::local_ip()
+        .map(|ip| ip.to_string())
+        .unwrap_or_else(|_| "127.0.0.1".to_string())
+}
+
+fn bind_server() -> Option<(Server, u16)> {
+    for port in BASE_PORT..=(BASE_PORT + 10) {
+        if let Ok(server) = Server::http(format!("0.0.0.0:{}", port)) {
+            return Some((server, port));
+        }
+    }
+    if let Ok(server) = Server::http("0.0.0.0:0") {
+        let port = server
+            .server_addr()
+            .to_ip()
+            .map(|a| a.port())
+            .unwrap_or(BASE_PORT);
+        return Some((server, port));
+    }
+    None
+}
+
+fn start_web_server(server: Server, state: Arc<Mutex<SharedState>>, app: AppHandle) {
+    thread::spawn(move || {
+        for mut request in server.incoming_requests() {
+            let url = request.url().to_string();
+            let path_only = url.split('?').next().unwrap_or(&url);
+            let method = request.method().clone();
+
+            let expected_token = state.lock().unwrap().token.clone();
+            let provided_token = extract_token(&request, &url);
+            let authorized = provided_token
+                .as_deref()
+                .map(|t| constant_time_eq(t.as_bytes(), expected_token.as_bytes()))
+                .unwrap_or(false);
+
+            if !authorized {
+                let _ = request.respond(
+                    Response::from_string("Unauthorized: missing or invalid pairing token")
+                        .with_status_code(StatusCode(401)),
+                );
+                continue;
+            }
+
+            match (method, path_only) {
+                (Method::Get, "/") => {
+                    {
+                        let mut guard = state.lock().unwrap();
+                        if !guard.phone_connected_emitted {
+                            guard.phone_connected_emitted = true;
+                            let _ = app.emit("phone-connected", ());
+                        }
+                    }
+                    let html = build_mobile_html();
+                    let header =
+                        Header::from_bytes("Content-Type", "text/html; charset=utf-8").unwrap();
+                    let _ = request.respond(Response::from_string(html).with_header(header));
+                }
+                (Method::Get, "/api/items") => {
+                    let json = {
+                        let guard = state.lock().unwrap();
+                        serde_json::to_string(&guard.items).unwrap_or_else(|_| "[]".to_string())
+                    };
+                    let header =
+                        Header::from_bytes("Content-Type", "application/json; charset=utf-8")
+                            .unwrap();
+                    let _ = request.respond(Response::from_string(json).with_header(header));
+                }
+                (Method::Post, "/api/clear") => {
+                    {
+                        let mut guard = state.lock().unwrap();
+                        guard.clear_all();
+                    }
+                    let header =
+                        Header::from_bytes("Content-Type", "application/json; charset=utf-8")
+                            .unwrap();
+                    let _ =
+                        request.respond(Response::from_string(r#"{"ok":true}"#).with_header(header));
+                }
+                (Method::Post, "/api/upload-text") => {
+                    let mut body = String::new();
+                    let _ = request
+                        .as_reader()
+                        .take(MAX_TEXT_BYTES as u64)
+                        .read_to_string(&mut body);
+
+                    let mut text = if let Ok(val) = serde_json::from_str::<serde_json::Value>(&body)
+                    {
+                        val.get("text")
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.to_string())
+                            .unwrap_or(body)
+                    } else {
+                        body
+                    };
+
+                    if text.len() > MAX_TEXT_BYTES {
+                        text.truncate(MAX_TEXT_BYTES);
+                    }
+
+                    if !text.trim().is_empty() {
+                        if let Ok(mut clipboard) = arboard::Clipboard::new() {
+                            let _ = clipboard.set_text(text.clone());
+                        }
+                        state.lock().unwrap().add_received_text(text);
+                        let _ = app.emit("drop-received", "text");
+                    }
+
+                    let header =
+                        Header::from_bytes("Content-Type", "application/json; charset=utf-8")
+                            .unwrap();
+                    let _ =
+                        request.respond(Response::from_string(r#"{"ok":true}"#).with_header(header));
+                }
+                (Method::Post, "/api/upload-file") => {
+                    let header_name = request
+                        .headers()
+                        .iter()
+                        .find(|h| h.field.equiv("X-Filename"))
+                        .map(|h| {
+                            let raw = h.value.as_str();
+                            urlencoding::decode(raw)
+                                .map(|s| s.into_owned())
+                                .unwrap_or_else(|_| raw.to_string())
+                        });
+
+                    let raw_name = extract_query_param(&url, "name")
+                        .or(header_name)
+                        .unwrap_or_else(|| format!("upload_{}.bin", now_secs()));
+
+                    let received_dir = state.lock().unwrap().received_dir.clone();
+                    let Some((dest_name, dest_path)) = unique_dest_path(&received_dir, &raw_name)
+                    else {
+                        let _ = request.respond(
+                            Response::from_string("Invalid filename")
+                                .with_status_code(StatusCode(400)),
+                        );
+                        continue;
+                    };
+
+                    let mut file = match File::create(&dest_path) {
+                        Ok(f) => f,
+                        Err(_) => {
+                            let _ = request.respond(
+                                Response::from_string("Failed to create file")
+                                    .with_status_code(StatusCode(500)),
+                            );
+                            continue;
+                        }
+                    };
+
+                    let mut buf = [0u8; 65536];
+                    let mut total: u64 = 0;
+                    let mut too_large = false;
+                    let mut io_err = false;
+                    let reader = request.as_reader();
+
+                    loop {
+                        match reader.read(&mut buf) {
+                            Ok(0) => break,
+                            Ok(n) => {
+                                total += n as u64;
+                                if total > MAX_FILE_BYTES {
+                                    too_large = true;
+                                    break;
+                                }
+                                if file.write_all(&buf[..n]).is_err() {
+                                    io_err = true;
+                                    break;
+                                }
+                            }
+                            Err(_) => {
+                                io_err = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    if too_large {
+                        drop(file);
+                        let _ = fs::remove_file(&dest_path);
+                        let _ = request.respond(
+                            Response::from_string("File exceeds 500 MB limit")
+                                .with_status_code(StatusCode(413)),
+                        );
+                        continue;
+                    }
+
+                    if io_err {
+                        drop(file);
+                        let _ = fs::remove_file(&dest_path);
+                        let _ = request.respond(
+                            Response::from_string("Upload failed")
+                                .with_status_code(StatusCode(500)),
+                        );
+                        continue;
+                    }
+
+                    state.lock().unwrap().add_received_file(dest_name, total);
+                    let _ = app.emit("drop-received", "file");
+                    let header =
+                        Header::from_bytes("Content-Type", "application/json; charset=utf-8")
+                            .unwrap();
+                    let _ =
+                        request.respond(Response::from_string(r#"{"ok":true}"#).with_header(header));
+                }
+                (Method::Get, path) if path.starts_with("/file/") => {
+                    let encoded = &path["/file/".len()..];
+                    let decoded = urlencoding::decode(encoded)
+                        .map(|s| s.into_owned())
+                        .unwrap_or_else(|_| encoded.to_string());
+
+                    let Some(safe_name) = sanitize_filename(&decoded) else {
+                        let _ = request.respond(
+                            Response::from_string("Not Found").with_status_code(StatusCode(404)),
+                        );
+                        continue;
+                    };
+
+                    let file_path = state.lock().unwrap().drops_dir.join(&safe_name);
+                    if file_path.is_file() {
+                        if let Ok(file) = File::open(&file_path) {
+                            let disp = format!(
+                                "attachment; filename=\"{}\"",
+                                safe_name.replace('"', "_")
+                            );
+                            let h1 =
+                                Header::from_bytes("Content-Type", "application/octet-stream")
+                                    .unwrap();
+                            let h2 =
+                                Header::from_bytes("Content-Disposition", disp.as_bytes()).unwrap();
+                            let _ = request
+                                .respond(Response::from_file(file).with_header(h1).with_header(h2));
+                            continue;
+                        }
+                    }
+                    let _ = request.respond(
+                        Response::from_string("Not Found").with_status_code(StatusCode(404)),
+                    );
+                }
+                _ => {
+                    let _ = request.respond(
+                        Response::from_string("Not Found").with_status_code(StatusCode(404)),
+                    );
+                }
+            }
+        }
+    });
+}
+
+fn build_mobile_html() -> &'static str {
+    r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Phone Drop</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --card: #1e293b;
+    --border: #334155;
+    --accent: #38bdf8;
+    --text: #f8fafc;
+    --muted: #94a3b8;
+    --success: #22c55e;
+    --danger: #ef4444;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Inter", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    background: var(--bg);
+    color: var(--text);
+    padding: 16px;
+    max-width: 600px;
+    margin: 0 auto;
+  }
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 16px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border);
+  }
+  h1 { font-size: 1.25rem; color: var(--accent); }
+  h2 { font-size: 0.95rem; color: var(--muted); margin-bottom: 8px; }
+  .banner {
+    display: none;
+    background: rgba(239, 68, 68, 0.16);
+    border: 1px solid var(--danger);
+    color: #fecaca;
+    padding: 10px 12px;
+    border-radius: 10px;
+    font-size: 0.88rem;
+    margin-bottom: 14px;
+  }
+  .banner.show { display: block; }
+  .clear-btn {
+    background: transparent;
+    color: var(--muted);
+    border: 1px solid var(--border);
+    padding: 6px 12px;
+    border-radius: 8px;
+    font-size: 0.85rem;
+    cursor: pointer;
+  }
+  .section { margin-bottom: 20px; }
+  .list { display: flex; flex-direction: column; gap: 12px; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .title { font-weight: 600; word-break: break-word; font-size: 0.95rem; }
+  .meta { font-size: 0.78rem; color: var(--muted); }
+  textarea {
+    width: 100%;
+    min-height: 72px;
+    background: #0f172a;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px;
+    font-family: inherit;
+    font-size: 0.95rem;
+    resize: vertical;
+  }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .file-label {
+    display: inline-block;
+    background: #0f172a;
+    color: var(--accent);
+    border: 1px dashed var(--accent);
+    padding: 10px 14px;
+    border-radius: 8px;
+    font-size: 0.9rem;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: center;
+    width: 100%;
+  }
+  input[type="file"] { display: none; }
+  .status { font-size: 0.85rem; color: var(--success); min-height: 1.1em; }
+  .text-body {
+    background: #0f172a;
+    padding: 10px;
+    border-radius: 8px;
+    font-size: 0.9rem;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 220px;
+    overflow-y: auto;
+  }
+  .btn {
+    display: inline-block;
+    text-align: center;
+    background: var(--accent);
+    color: #0f172a;
+    font-weight: 600;
+    text-decoration: none;
+    padding: 10px 14px;
+    border-radius: 8px;
+    border: none;
+    font-size: 0.9rem;
+    cursor: pointer;
+  }
+  .empty {
+    text-align: center;
+    color: var(--muted);
+    margin-top: 24px;
+    font-size: 0.95rem;
+  }
+</style>
+</head>
+<body>
+  <header>
+    <h1>Phone Drop</h1>
+    <button class="clear-btn" onclick="clearAll()">Clear All</button>
+  </header>
+
+  <div id="connBanner" class="banner">Can't reach PC — please re-scan the QR code.</div>
+
+  <div class="section">
+    <h2>Send to Laptop</h2>
+    <div class="card">
+      <textarea id="sendText" placeholder="Type or paste text/link to copy to laptop clipboard..."></textarea>
+      <div class="row">
+        <button class="btn" id="sendTextBtn" onclick="sendTextToLaptop()">Send Text</button>
+        <span id="textStatus" class="status"></span>
+      </div>
+      <label class="file-label">
+        Choose Photo, Video, or File
+        <input type="file" id="fileInput" onchange="uploadFile(this)">
+      </label>
+      <div id="fileStatus" class="status"></div>
+    </div>
+  </div>
+
+  <div class="section">
+    <h2>Dropped from Laptop</h2>
+    <div id="list" class="list">
+      <div class="empty">Waiting for drops from your laptop...</div>
+    </div>
+  </div>
+
+<script>
+  const params = new URLSearchParams(window.location.search);
+  const urlToken = params.get("token");
+  if (urlToken) {
+    localStorage.setItem("phone_drop_token", urlToken);
+    history.replaceState(null, "", window.location.pathname);
+  }
+  const authToken = localStorage.getItem("phone_drop_token") || "";
+
+  function authHeaders(extra = {}) {
+    return Object.assign({ "X-PhoneDrop-Token": authToken }, extra);
+  }
+
+  function showBanner(msg) {
+    const b = document.getElementById("connBanner");
+    b.textContent = msg;
+    b.classList.add("show");
+  }
+
+  function hideBanner() {
+    document.getElementById("connBanner").classList.remove("show");
+  }
+
+  let lastJson = "";
+  function formatBytes(bytes) {
+    if (bytes < 1024) return bytes + " B";
+    if (bytes < 1048576) return (bytes / 1024).toFixed(1) + " KB";
+    return (bytes / 1048576).toFixed(2) + " MB";
+  }
+  function escapeHtml(str) {
+    return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+  async function sendTextToLaptop() {
+    const ta = document.getElementById("sendText");
+    const status = document.getElementById("textStatus");
+    const text = ta.value;
+    if (!text.trim()) return;
+    try {
+      const res = await fetch("/api/upload-text", {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ text })
+      });
+      if (res.status === 401) {
+        showBanner("Session expired — please re-scan the QR code.");
+        return;
+      }
+      if (res.ok) {
+        hideBanner();
+        ta.value = "";
+        status.textContent = "Sent!";
+        setTimeout(() => { status.textContent = ""; }, 1800);
+      }
+    } catch {
+      showBanner("Can't reach PC — please re-scan the QR code.");
+      status.textContent = "Failed";
+    }
+  }
+  async function uploadFile(input) {
+    const file = input.files[0];
+    if (!file) return;
+    const status = document.getElementById("fileStatus");
+    status.textContent = "Uploading " + file.name + "...";
+    try {
+      const res = await fetch("/api/upload-file?name=" + encodeURIComponent(file.name), {
+        method: "POST",
+        headers: authHeaders(),
+        body: file
+      });
+      if (res.status === 401) {
+        showBanner("Session expired — please re-scan the QR code.");
+        status.textContent = "Unauthorized";
+      } else if (res.ok) {
+        hideBanner();
+        status.textContent = "Sent " + file.name + "!";
+        setTimeout(() => { status.textContent = ""; }, 2500);
+      } else {
+        status.textContent = "Upload failed";
+      }
+    } catch {
+      showBanner("Can't reach PC — please re-scan the QR code.");
+      status.textContent = "Upload error";
+    }
+    input.value = "";
+  }
+  async function copyText(btn, text) {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    }
+    const orig = btn.textContent;
+    btn.textContent = "Copied!";
+    btn.style.background = "var(--success)";
+    setTimeout(() => {
+      btn.textContent = orig;
+      btn.style.background = "var(--accent)";
+    }, 1200);
+  }
+  async function clearAll() {
+    try {
+      await fetch("/api/clear", { method: "POST", headers: authHeaders() });
+      fetchItems();
+    } catch {
+      showBanner("Can't reach PC — please re-scan the QR code.");
+    }
+  }
+  async function fetchItems() {
+    try {
+      const res = await fetch("/api/items", { headers: authHeaders() });
+      if (res.status === 401) {
+        showBanner("Session expired — please re-scan the QR code.");
+        return;
+      }
+      hideBanner();
+      const text = await res.text();
+      if (text === lastJson) return;
+      lastJson = text;
+      const items = JSON.parse(text);
+      const list = document.getElementById("list");
+      if (!items.length) {
+        list.innerHTML = '<div class="empty">Waiting for drops from your laptop...</div>';
+        return;
+      }
+      list.innerHTML = "";
+      for (const item of items) {
+        const card = document.createElement("div");
+        card.className = "card";
+        if (item.kind === "file") {
+          const url = "/file/" + encodeURIComponent(item.filename) + "?token=" + encodeURIComponent(authToken);
+          card.innerHTML = `
+            <div class="title">${escapeHtml(item.filename)}</div>
+            <div class="meta">${formatBytes(item.size)}</div>
+            <a class="btn" href="${url}" download>Download</a>
+          `;
+        } else {
+          const pre = document.createElement("div");
+          pre.className = "text-body";
+          pre.textContent = item.content;
+          const btn = document.createElement("button");
+          btn.className = "btn";
+          btn.textContent = "Copy Text";
+          btn.onclick = () => copyText(btn, item.content);
+          card.appendChild(pre);
+          card.appendChild(btn);
+        }
+        list.appendChild(card);
+      }
+    } catch {
+      showBanner("Can't reach PC — please re-scan the QR code.");
+    }
+  }
+  fetchItems();
+  setInterval(fetchItems, 1500);
+</script>
+</body>
+</html>"#
+}
+
+fn build_server_info(url: &str) -> ServerInfo {
+    let qr_svg = QrCode::new(url.as_bytes())
+        .map(|code| {
+            code.render::<svg::Color>()
+                .min_dimensions(180, 180)
+                .quiet_zone(false)
+                .dark_color(svg::Color("#111111"))
+                .light_color(svg::Color("#ffffff"))
+                .build()
+        })
+        .unwrap_or_default();
+    ServerInfo {
+        url: url.to_string(),
+        qr_svg,
+    }
+}
+
+#[tauri::command]
+fn send_text(app: AppHandle, state: State<AppState>, text: String) -> bool {
+    let mut trimmed = text;
+    if trimmed.len() > MAX_TEXT_BYTES {
+        trimmed.truncate(MAX_TEXT_BYTES);
+    }
+    if !trimmed.trim().is_empty() {
+        state.0.lock().unwrap().add_text(trimmed);
+        let _ = app.emit("drop-sent", "text");
+        return true;
+    }
+    false
+}
+
+#[tauri::command]
+fn send_clipboard_text(app: AppHandle, state: State<AppState>) -> bool {
+    if let Ok(mut clipboard) = arboard::Clipboard::new() {
+        if let Ok(mut text) = clipboard.get_text() {
+            if text.len() > MAX_TEXT_BYTES {
+                text.truncate(MAX_TEXT_BYTES);
+            }
+            if !text.trim().is_empty() {
+                state.0.lock().unwrap().add_text(text);
+                let _ = app.emit("drop-sent", "text");
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[tauri::command]
+fn get_server_info(state: State<AppState>) -> ServerInfo {
+    let url = state.0.lock().unwrap().full_url();
+    build_server_info(&url)
+}
+
+#[tauri::command]
+fn regenerate_token(state: State<AppState>) -> ServerInfo {
+    let mut guard = state.0.lock().unwrap();
+    guard.token = generate_token();
+    guard.phone_connected_emitted = false;
+    let cfg = AppConfig {
+        token: guard.token.clone(),
+        first_run_done: true,
+    };
+    let _ = save_config(&guard.config_path, &cfg);
+    let url = guard.full_url();
+    build_server_info(&url)
+}
+
+#[tauri::command]
+fn take_first_run(state: State<AppState>) -> bool {
+    let mut guard = state.0.lock().unwrap();
+    let first = guard.is_first_run;
+    guard.is_first_run = false;
+    first
+}
+
+#[tauri::command]
+fn open_received_folder(state: State<AppState>) {
+    let dir = state.0.lock().unwrap().received_dir.clone();
+    let _ = Command::new("explorer").arg(dir).spawn();
+}
+
+#[tauri::command]
+fn clear_all_drops(state: State<AppState>) {
+    state.0.lock().unwrap().clear_all();
+}
+
+#[tauri::command]
+fn set_window_size(app: AppHandle, width: f64, height: f64) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.set_size(LogicalSize::new(width, height));
+    }
+}
+
+#[tauri::command]
+fn get_received_items(state: State<AppState>) -> Vec<DropItem> {
+    state.0.lock().unwrap().received_items.clone()
+}
+
+#[tauri::command]
+fn open_received_file(state: State<AppState>, filename: String) {
+    let Some(safe_name) = sanitize_filename(&filename) else {
+        return;
+    };
+    let path = state.0.lock().unwrap().received_dir.join(safe_name);
+    if path.is_file() {
+        let _ = Command::new("cmd")
+            .args(["/C", "start", "", &path.to_string_lossy()])
+            .spawn();
+    }
+}
+
+#[tauri::command]
+fn reveal_received_file(state: State<AppState>, filename: String) {
+    let Some(safe_name) = sanitize_filename(&filename) else {
+        return;
+    };
+    let path = state.0.lock().unwrap().received_dir.join(safe_name);
+    if path.is_file() {
+        let _ = Command::new("explorer")
+            .arg(format!("/select,{}", path.to_string_lossy()))
+            .spawn();
+    }
+}
+
+#[tauri::command]
+fn copy_text_to_clipboard(text: String) {
+    let mut capped = text;
+    if capped.len() > MAX_TEXT_BYTES {
+        capped.truncate(MAX_TEXT_BYTES);
+    }
+    if let Ok(mut clipboard) = arboard::Clipboard::new() {
+        let _ = clipboard.set_text(capped);
+    }
+}
+
+#[tauri::command]
+fn open_url(url: String) {
+    if url.starts_with("http://") || url.starts_with("https://") {
+        let _ = Command::new("cmd")
+            .args(["/C", "start", "", &url])
+            .spawn();
+    }
+}
+
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    app.exit(0);
+}
+
+fn main() {
+    let drops_dir = get_subdir("dropped_files");
+    let received_dir = get_subdir("received_from_phone");
+    let config_path = exe_dir().join("phone_drop_config.json");
+    let (cfg, is_first_run) = load_or_create_config(&config_path);
+
+    let (server, bound_port) = bind_server().expect("failed to bind local HTTP server");
+    let lan_ip = pick_best_lan_ip();
+    let base_url = format!("http://{}:{}", lan_ip, bound_port);
+
+    let shared = Arc::new(Mutex::new(SharedState::new(
+        drops_dir,
+        received_dir,
+        config_path,
+        cfg.token,
+        base_url,
+        is_first_run,
+    )));
+    let shared_for_server = Arc::clone(&shared);
+    let shared_for_drop = Arc::clone(&shared);
+    let shared_for_tray = Arc::clone(&shared);
+
+    tauri::Builder::default()
+        .manage(AppState(shared))
+        .invoke_handler(tauri::generate_handler![
+            send_text,
+            send_clipboard_text,
+            get_server_info,
+            regenerate_token,
+            take_first_run,
+            open_received_folder,
+            clear_all_drops,
+            set_window_size,
+            get_received_items,
+            open_received_file,
+            reveal_received_file,
+            copy_text_to_clipboard,
+            open_url,
+            quit_app
+        ])
+        .setup(move |app| {
+            start_web_server(server, shared_for_server, app.handle().clone());
+
+            let toggle_item = MenuItemBuilder::with_id("toggle", "Show / Hide Orb").build(app)?;
+            let qr_item = MenuItemBuilder::with_id("qr", "Show QR Code").build(app)?;
+            let folder_item =
+                MenuItemBuilder::with_id("folder", "Open Received Folder").build(app)?;
+            let regen_item = MenuItemBuilder::with_id("regen", "Regenerate Token").build(app)?;
+            let quit_item = MenuItemBuilder::with_id("quit", "Quit").build(app)?;
+
+            let tray_menu = MenuBuilder::new(app)
+                .items(&[
+                    &toggle_item,
+                    &qr_item,
+                    &folder_item,
+                    &regen_item,
+                    &quit_item,
+                ])
+                .build()?;
+
+            let mut tray = TrayIconBuilder::new()
+                .menu(&tray_menu)
+                .tooltip("Phone Drop")
+                .on_menu_event(move |app, event| match event.id().as_ref() {
+                    "toggle" => {
+                        if let Some(win) = app.get_webview_window("main") {
+                            if win.is_visible().unwrap_or(true) {
+                                let _ = win.hide();
+                            } else {
+                                let _ = win.show();
+                                let _ = win.set_focus();
+                            }
+                        }
+                    }
+                    "qr" => {
+                        if let Some(win) = app.get_webview_window("main") {
+                            let _ = win.show();
+                            let _ = win.set_focus();
+                        }
+                        let _ = app.emit("tray-show-qr", ());
+                    }
+                    "folder" => {
+                        let dir = shared_for_tray.lock().unwrap().received_dir.clone();
+                        let _ = Command::new("explorer").arg(dir).spawn();
+                    }
+                    "regen" => {
+                        let mut guard = shared_for_tray.lock().unwrap();
+                        guard.token = generate_token();
+                        let cfg = AppConfig {
+                            token: guard.token.clone(),
+                            first_run_done: true,
+                        };
+                        let _ = save_config(&guard.config_path, &cfg);
+                        drop(guard);
+                        let _ = app.emit("tray-show-qr", ());
+                    }
+                    "quit" => {
+                        app.exit(0);
+                    }
+                    _ => {}
+                });
+
+            if let Some(icon) = app.default_window_icon() {
+                tray = tray.icon(icon.clone());
+            }
+            tray.build(app)?;
+
+            Ok(())
+        })
+        .on_window_event(move |window, event| {
+            if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
+                let mut added_any = false;
+                let drops_dir = shared_for_drop.lock().unwrap().drops_dir.clone();
+                for src_path in paths {
+                    if src_path.is_file() {
+                        let orig_name = src_path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("file");
+                        if let Some((dest_name, dest_path)) = unique_dest_path(&drops_dir, orig_name)
+                        {
+                            if fs::copy(src_path, &dest_path).is_ok() {
+                                let size = fs::metadata(&dest_path).map(|m| m.len()).unwrap_or(0);
+                                shared_for_drop.lock().unwrap().add_file(dest_name, size);
+                                added_any = true;
+                            }
+                        }
+                    }
+                }
+                if added_any {
+                    let _ = window.app_handle().emit("drop-sent", "file");
+                }
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}
