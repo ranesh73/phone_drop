@@ -1527,40 +1527,82 @@ extern "system" {
 }
 
 #[tauri::command]
-fn set_window_size(app: AppHandle, width: f64, height: f64) {
+fn set_window_size(app: AppHandle, state: State<AppState>, width: f64, height: f64) {
     if let Some(win) = app.get_webview_window("main") {
         let scale = win.scale_factor().unwrap_or(1.0);
-        if let (Ok(pos), Ok(old_size)) = (win.outer_position(), win.outer_size()) {
-            let center_x = pos.x as f64 + (old_size.width as f64) / 2.0;
-            let center_y = pos.y as f64 + (old_size.height as f64) / 2.0;
-            let new_w = (width * scale).round() as i32;
-            let new_h = (height * scale).round() as i32;
-            let new_x = (center_x - (new_w as f64) / 2.0).round() as i32;
-            let new_y = (center_y - (new_h as f64) / 2.0).round() as i32;
+        let new_w = (width * scale).round() as i32;
+        let new_h = (height * scale).round() as i32;
+        let is_orb_target = width <= 90.0 && height <= 90.0;
 
-            #[cfg(target_os = "windows")]
-            if let Ok(hwnd) = win.hwnd() {
-                const SWP_NOZORDER: u32 = 0x0004;
-                const SWP_NOACTIVATE: u32 = 0x0010;
-                unsafe {
-                    SetWindowPos(
-                        hwnd.0 as isize,
-                        0,
-                        new_x,
-                        new_y,
-                        new_w,
-                        new_h,
-                        SWP_NOZORDER | SWP_NOACTIVATE,
-                    );
+        let (center_x, center_y) = {
+            let mut guard = state.0.lock().unwrap();
+            let current_center = win
+                .outer_position()
+                .ok()
+                .zip(win.outer_size().ok())
+                .map(|(p, s)| (p.x + (s.width as i32) / 2, p.y + (s.height as i32) / 2));
+
+            if is_orb_target {
+                // Always restore the orb cleanly back to its exact dragged/snapped center
+                match (guard.orb_center_x, guard.orb_center_y) {
+                    (Some(ox), Some(oy)) => (ox as f64, oy as f64),
+                    _ => current_center
+                        .map(|(x, y)| (x as f64, y as f64))
+                        .unwrap_or((0.0, 0.0)),
                 }
-                return;
+            } else {
+                // Before opening a popover from orb size, record the orb's live center
+                if let (Some((cx, cy)), Ok(old_size)) = (current_center, win.outer_size()) {
+                    let old_logical_w = old_size.width as f64 / scale;
+                    if old_logical_w <= 90.0 {
+                        guard.orb_center_x = Some(cx);
+                        guard.orb_center_y = Some(cy);
+                    }
+                }
+                match (guard.orb_center_x, guard.orb_center_y) {
+                    (Some(ox), Some(oy)) => (ox as f64, oy as f64),
+                    _ => current_center
+                        .map(|(x, y)| (x as f64, y as f64))
+                        .unwrap_or((0.0, 0.0)),
+                }
             }
+        };
 
-            let _ = win.set_size(LogicalSize::new(width, height));
-            let _ = win.set_position(tauri::PhysicalPosition::new(new_x, new_y));
-        } else {
-            let _ = win.set_size(LogicalSize::new(width, height));
+        let mut new_x = (center_x - (new_w as f64) / 2.0).round() as i32;
+        let mut new_y = (center_y - (new_h as f64) / 2.0).round() as i32;
+
+        // Clamp inside the monitor's work area with a 14px margin so popovers never clip off-screen
+        if let Ok(Some(monitor)) = win.current_monitor().or_else(|_| win.primary_monitor()) {
+            let wa = monitor.work_area();
+            let margin = (14.0 * scale).round() as i32;
+            let min_x = wa.position.x + margin;
+            let min_y = wa.position.y + margin;
+            let max_x = (wa.position.x + wa.size.width as i32 - new_w - margin).max(min_x);
+            let max_y = (wa.position.y + wa.size.height as i32 - new_h - margin).max(min_y);
+            new_x = new_x.clamp(min_x, max_x);
+            new_y = new_y.clamp(min_y, max_y);
         }
+
+        #[cfg(target_os = "windows")]
+        if let Ok(hwnd) = win.hwnd() {
+            const SWP_NOZORDER: u32 = 0x0004;
+            const SWP_NOACTIVATE: u32 = 0x0010;
+            unsafe {
+                SetWindowPos(
+                    hwnd.0 as isize,
+                    0,
+                    new_x,
+                    new_y,
+                    new_w,
+                    new_h,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+            return;
+        }
+
+        let _ = win.set_size(LogicalSize::new(width, height));
+        let _ = win.set_position(tauri::PhysicalPosition::new(new_x, new_y));
     }
 }
 
