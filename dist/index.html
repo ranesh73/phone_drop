@@ -54,6 +54,15 @@
     justify-content: center;
   }
 
+  /* Orb Wrapper so badge is never clipped */
+  .orb-wrapper {
+    position: relative;
+    overflow: visible;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
   /* 52x52px iOS Frosted-Glass Orb */
   .orb {
     width: 52px;
@@ -90,9 +99,42 @@
   .orb.drag-over,
   .orb.transferring,
   .orb.uploading,
+  .orb.done,
   .orb.success,
   .orb.connected {
     opacity: 1;
+  }
+
+  .orb.uploading .icon-drop-layer,
+  .orb.done .icon-drop-layer,
+  .orb.success .icon-drop-layer,
+  .orb.connected .icon-drop-layer {
+    opacity: 0;
+    transform: scale(0.82);
+    transition: transform 0.18s ease, opacity 0.18s ease;
+  }
+
+  .orb.done {
+    width: 52px;
+    height: 52px;
+    border-radius: 9999px;
+    background: #30D158;
+    border: 1.5px solid #30D158;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+    transition:
+      width 0.48s cubic-bezier(0.32, 0.72, 0, 1),
+      background-color 0.25s ease,
+      box-shadow 0.25s ease;
+  }
+
+  .orb.done .icon-check {
+    opacity: 1;
+    transform: scale(1);
+    transition: transform 0.22s cubic-bezier(0.22, 1.28, 0.36, 1), opacity 0.22s ease;
+  }
+
+  .orb.done .check-path {
+    animation: draw-check 0.32s cubic-bezier(0.22, 1, 0.36, 1) forwards;
   }
 
   /* Live Transfer Pill */
@@ -146,7 +188,7 @@
     background: #30D158;
     transform: scaleX(0);
     opacity: 0;
-    transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.15s ease;
+    transition: transform 0.28s linear, opacity 0.15s ease;
     z-index: 0;
     pointer-events: none;
   }
@@ -596,16 +638,17 @@
     background: rgba(255, 255, 255, 0.22);
   }
 
-  /* Notification Badge Dot */
+  /* Notification Badge Dot (outside clipped orb) */
   .badge {
     position: absolute;
-    top: 3px;
-    right: 3px;
-    width: 9px;
-    height: 9px;
+    top: 0;
+    right: 0;
+    width: 10px;
+    height: 10px;
     border-radius: 50%;
     background: #FF453A;
     border: 1.5px solid #FFFFFF;
+    z-index: 10;
     opacity: 0;
     transform: scale(0.5);
     transition: opacity 0.2s ease, transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
@@ -804,9 +847,10 @@
 <body>
   <div class="stage">
     <!-- Floating Orb -->
-    <div id="orb" class="orb" data-tauri-drag-region>
+    <div class="orb-wrapper" id="orbWrapper">
       <div class="badge" id="badge"></div>
-      <div class="ripple"></div>
+      <div id="orb" class="orb" data-tauri-drag-region>
+        <div class="ripple"></div>
       <svg class="progress-ring" viewBox="0 0 58 58">
         <circle class="progress-circle" cx="29" cy="29" r="26" />
       </svg>
@@ -840,6 +884,7 @@
         </svg>
         <span>Connected</span>
       </span>
+    </div>
     </div>
 
     <!-- Context Menu -->
@@ -890,6 +935,7 @@
   const { invoke } = window.__TAURI__.core;
   const { listen } = window.__TAURI__.event;
 
+  const orbWrapper = document.getElementById("orbWrapper");
   const orb = document.getElementById("orb");
   const badge = document.getElementById("badge");
   const menu = document.getElementById("menu");
@@ -968,6 +1014,7 @@
   }
 
   function hideAllViews() {
+    orbWrapper.style.display = "none";
     orb.style.display = "none";
     menu.classList.remove("open");
     menu.style.display = "none";
@@ -978,6 +1025,7 @@
 
   async function showOrb() {
     hideAllViews();
+    orbWrapper.style.display = "flex";
     orb.style.display = "flex";
     await invoke("set_window_size", { width: 84, height: 84 });
   }
@@ -1317,9 +1365,29 @@
   });
 
   listen("upload-complete", () => {
-    orb.classList.remove("uploading");
-    uploadBar.style.transform = "scaleX(0)";
-    invoke("set_window_size", { width: 84, height: 84 });
+    if (!orb.classList.contains("uploading")) return;
+    uploadBar.style.transform = "scaleX(1)";
+    uploadLabel.textContent = "Uploading · 100%";
+
+    setTimeout(() => {
+      uploadLabel.style.opacity = "0";
+      uploadLabel.style.transform = "scale(0.92)";
+
+      setTimeout(() => {
+        orb.classList.remove("uploading");
+        orb.classList.add("done");
+        uploadBar.style.transform = "scaleX(0)";
+        uploadLabel.style.opacity = "";
+        uploadLabel.style.transform = "";
+
+        setTimeout(() => {
+          orb.classList.remove("done");
+          setTimeout(() => {
+            invoke("set_window_size", { width: 84, height: 84 });
+          }, 480);
+        }, 1200);
+      }, 160);
+    }, 180);
   });
 
   listen("phone-connected", async () => {
@@ -1328,6 +1396,7 @@
       playConnectSound();
       hideAllViews();
       await invoke("set_window_size", { width: 220, height: 96 });
+      orbWrapper.style.display = "flex";
       orb.style.display = "flex";
       void orb.offsetWidth;
       orb.classList.add("connected");
