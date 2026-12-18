@@ -11,7 +11,7 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
-use tauri::menu::{MenuBuilder, MenuItemBuilder};
+use tauri::menu::{CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, DragDropEvent, Emitter, LogicalSize, Manager, State, WindowEvent};
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
@@ -40,6 +40,8 @@ enum DropItem {
 struct AppConfig {
     token: String,
     first_run_done: bool,
+    #[serde(default)]
+    muted: bool,
 }
 
 struct SharedState {
@@ -53,6 +55,7 @@ struct SharedState {
     base_url: String,
     is_first_run: bool,
     phone_connected_emitted: bool,
+    muted: bool,
 }
 
 impl SharedState {
@@ -63,6 +66,7 @@ impl SharedState {
         token: String,
         base_url: String,
         is_first_run: bool,
+        muted: bool,
     ) -> Self {
         Self {
             items: Vec::new(),
@@ -75,6 +79,7 @@ impl SharedState {
             base_url,
             is_first_run,
             phone_connected_emitted: false,
+            muted,
         }
     }
 
@@ -209,6 +214,7 @@ fn load_or_create_config(config_path: &Path) -> (AppConfig, bool) {
     let cfg = AppConfig {
         token: generate_token(),
         first_run_done: true,
+        muted: false,
     };
     let _ = save_config(config_path, &cfg);
     (cfg, true)
@@ -1036,6 +1042,7 @@ fn regenerate_token(state: State<AppState>) -> ServerInfo {
     let cfg = AppConfig {
         token: guard.token.clone(),
         first_run_done: true,
+        muted: guard.muted,
     };
     let _ = save_config(&guard.config_path, &cfg);
     let url = guard.full_url();
@@ -1220,6 +1227,11 @@ fn snap_to_edge(app: AppHandle) {
 }
 
 #[tauri::command]
+fn is_muted(state: State<AppState>) -> bool {
+    state.0.lock().unwrap().muted
+}
+
+#[tauri::command]
 fn quit_app(app: AppHandle) {
     app.exit(0);
 }
@@ -1234,6 +1246,7 @@ fn main() {
     let lan_ip = pick_best_lan_ip();
     let base_url = format!("http://{}:{}", lan_ip, bound_port);
 
+    let initial_muted = cfg.muted;
     let shared = Arc::new(Mutex::new(SharedState::new(
         drops_dir,
         received_dir,
@@ -1241,6 +1254,7 @@ fn main() {
         cfg.token,
         base_url,
         is_first_run,
+        initial_muted,
     )));
     let shared_for_server = Arc::clone(&shared);
     let shared_for_drop = Arc::clone(&shared);
@@ -1266,6 +1280,7 @@ fn main() {
             copy_received_file_path,
             get_received_thumbnail,
             snap_to_edge,
+            is_muted,
             quit_app
         ])
         .setup(move |app| {
@@ -1276,6 +1291,9 @@ fn main() {
             let folder_item =
                 MenuItemBuilder::with_id("folder", "Open Received Folder").build(app)?;
             let regen_item = MenuItemBuilder::with_id("regen", "Regenerate Token").build(app)?;
+            let mute_item = CheckMenuItemBuilder::with_id("mute", "Mute Sounds")
+                .checked(initial_muted)
+                .build(app)?;
             let quit_item = MenuItemBuilder::with_id("quit", "Quit").build(app)?;
 
             let tray_menu = MenuBuilder::new(app)
@@ -1284,6 +1302,7 @@ fn main() {
                     &qr_item,
                     &folder_item,
                     &regen_item,
+                    &mute_item,
                     &quit_item,
                 ])
                 .build()?;
@@ -1319,10 +1338,24 @@ fn main() {
                         let cfg = AppConfig {
                             token: guard.token.clone(),
                             first_run_done: true,
+                            muted: guard.muted,
                         };
                         let _ = save_config(&guard.config_path, &cfg);
                         drop(guard);
                         let _ = app.emit("tray-show-qr", ());
+                    }
+                    "mute" => {
+                        let mut guard = shared_for_tray.lock().unwrap();
+                        guard.muted = !guard.muted;
+                        let new_muted = guard.muted;
+                        let cfg = AppConfig {
+                            token: guard.token.clone(),
+                            first_run_done: true,
+                            muted: new_muted,
+                        };
+                        let _ = save_config(&guard.config_path, &cfg);
+                        drop(guard);
+                        let _ = app.emit("mute-changed", new_muted);
                     }
                     "quit" => {
                         app.exit(0);
