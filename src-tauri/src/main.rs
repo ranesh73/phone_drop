@@ -671,136 +671,231 @@ fn build_mobile_html() -> &'static str {
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>Phone Drop</title>
 <style>
   :root {
-    --bg: #0f172a;
-    --card: #1e293b;
-    --border: #334155;
-    --accent: #38bdf8;
-    --text: #f8fafc;
-    --muted: #94a3b8;
-    --success: #22c55e;
-    --danger: #ef4444;
+    --bg: #000000;
+    --glass: rgba(28, 28, 30, 0.72);
+    --glass-inner: rgba(255, 255, 255, 0.06);
+    --border: rgba(255, 255, 255, 0.14);
+    --accent: #0A84FF;
+    --green: #30D158;
+    --red: #FF453A;
+    --text: #FFFFFF;
+    --muted: rgba(255, 255, 255, 0.55);
   }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
   body {
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Inter", system-ui, sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
-    background: var(--bg);
+    background: radial-gradient(circle at 50% -10%, rgba(10, 132, 255, 0.14), transparent 55%), var(--bg);
     color: var(--text);
-    padding: 16px;
-    max-width: 600px;
+    padding: 18px 16px 40px;
+    max-width: 520px;
     margin: 0 auto;
+    min-height: 100vh;
   }
   header {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-bottom: 16px;
-    padding-bottom: 12px;
-    border-bottom: 1px solid var(--border);
+    margin-bottom: 18px;
   }
-  h1 { font-size: 1.25rem; color: var(--accent); }
-  h2 { font-size: 0.95rem; color: var(--muted); margin-bottom: 8px; }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  h1 {
+    font-size: 1.35rem;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+  }
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: rgba(48, 209, 88, 0.14);
+    border: 0.5px solid rgba(48, 209, 88, 0.3);
+    color: var(--green);
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 4px 9px;
+    border-radius: 999px;
+  }
+  .status-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--green);
+  }
+  h2 {
+    font-size: 0.8rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+    margin: 0 0 8px 4px;
+  }
+  .clear-btn {
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--muted);
+    border: 0.5px solid var(--border);
+    padding: 6px 12px;
+    border-radius: 999px;
+    font-size: 0.8rem;
+    font-weight: 500;
+    cursor: pointer;
+  }
   .banner {
     display: none;
-    background: rgba(239, 68, 68, 0.16);
-    border: 1px solid var(--danger);
+    background: rgba(255, 69, 58, 0.16);
+    border: 0.5px solid var(--red);
     color: #fecaca;
-    padding: 10px 12px;
-    border-radius: 10px;
-    font-size: 0.88rem;
+    padding: 10px 14px;
+    border-radius: 14px;
+    font-size: 0.85rem;
     margin-bottom: 14px;
   }
   .banner.show { display: block; }
-  .clear-btn {
-    background: transparent;
-    color: var(--muted);
-    border: 1px solid var(--border);
-    padding: 6px 12px;
-    border-radius: 8px;
-    font-size: 0.85rem;
-    cursor: pointer;
-  }
-  .section { margin-bottom: 20px; }
-  .list { display: flex; flex-direction: column; gap: 12px; }
+  .section { margin-bottom: 22px; }
+  .list { display: flex; flex-direction: column; gap: 10px; }
   .card {
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: 12px;
+    background: var(--glass);
+    backdrop-filter: blur(32px) saturate(180%);
+    -webkit-backdrop-filter: blur(32px) saturate(180%);
+    border: 0.5px solid var(--border);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 10px 24px rgba(0, 0, 0, 0.35);
+    border-radius: 20px;
     padding: 14px;
     display: flex;
     flex-direction: column;
     gap: 10px;
   }
-  .title { font-weight: 600; word-break: break-word; font-size: 0.95rem; }
-  .meta { font-size: 0.78rem; color: var(--muted); }
   textarea {
     width: 100%;
-    min-height: 72px;
-    background: #0f172a;
+    min-height: 76px;
+    background: var(--glass-inner);
     color: var(--text);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 10px;
+    border: 0.5px solid rgba(255, 255, 255, 0.1);
+    border-radius: 14px;
+    padding: 12px;
     font-family: inherit;
     font-size: 0.95rem;
     resize: vertical;
+    outline: none;
   }
-  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  textarea::placeholder { color: rgba(255, 255, 255, 0.35); }
+  .row { display: flex; gap: 10px; align-items: center; }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    background: var(--accent);
+    color: #FFFFFF;
+    font-weight: 600;
+    text-decoration: none;
+    padding: 10px 16px;
+    border-radius: 999px;
+    border: none;
+    font-size: 0.88rem;
+    cursor: pointer;
+    transition: transform 0.15s ease, background 0.2s ease;
+  }
+  .btn:active { transform: scale(0.96); }
+  .btn.success { background: var(--green); }
+  .btn.secondary {
+    background: rgba(255, 255, 255, 0.12);
+    color: #FFFFFF;
+  }
   .file-label {
-    display: inline-block;
-    background: #0f172a;
-    color: var(--accent);
-    border: 1px dashed var(--accent);
-    padding: 10px 14px;
-    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    background: rgba(10, 132, 255, 0.14);
+    color: #409CFF;
+    border: 1px dashed rgba(10, 132, 255, 0.45);
+    padding: 13px 14px;
+    border-radius: 14px;
     font-size: 0.9rem;
     font-weight: 600;
     cursor: pointer;
-    text-align: center;
     width: 100%;
   }
   input[type="file"] { display: none; }
-  .status { font-size: 0.85rem; color: var(--success); min-height: 1.1em; }
+  .progress-wrap {
+    display: none;
+    position: relative;
+    height: 32px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    overflow: hidden;
+    align-items: center;
+    justify-content: center;
+  }
+  .progress-wrap.show { display: flex; }
+  .progress-fill {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    background: var(--green);
+    transform-origin: left center;
+    transform: scaleX(0);
+    transition: transform 0.2s linear;
+  }
+  .progress-text {
+    position: relative;
+    z-index: 1;
+    font-size: 0.82rem;
+    font-weight: 600;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  }
+  .status { font-size: 0.82rem; color: var(--green); font-weight: 500; }
+  .item-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .item-thumb {
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
+    object-fit: cover;
+    background: rgba(255, 255, 255, 0.08);
+    flex-shrink: 0;
+  }
+  .item-info { flex: 1; min-width: 0; }
+  .title { font-weight: 600; word-break: break-word; font-size: 0.92rem; }
+  .meta { font-size: 0.76rem; color: var(--muted); margin-top: 2px; }
   .text-body {
-    background: #0f172a;
-    padding: 10px;
-    border-radius: 8px;
+    background: var(--glass-inner);
+    padding: 11px 12px;
+    border-radius: 12px;
     font-size: 0.9rem;
+    line-height: 1.4;
     white-space: pre-wrap;
     word-break: break-word;
-    max-height: 220px;
+    max-height: 200px;
     overflow-y: auto;
-  }
-  .btn {
-    display: inline-block;
-    text-align: center;
-    background: var(--accent);
-    color: #0f172a;
-    font-weight: 600;
-    text-decoration: none;
-    padding: 10px 14px;
-    border-radius: 8px;
-    border: none;
-    font-size: 0.9rem;
-    cursor: pointer;
   }
   .empty {
     text-align: center;
     color: var(--muted);
-    margin-top: 24px;
-    font-size: 0.95rem;
+    padding: 28px 12px;
+    font-size: 0.9rem;
   }
 </style>
 </head>
 <body>
   <header>
-    <h1>Phone Drop</h1>
-    <button class="clear-btn" onclick="clearAll()">Clear All</button>
+    <div class="brand">
+      <h1>Phone Drop</h1>
+      <span class="status-pill"><span class="status-dot"></span>Connected</span>
+    </div>
+    <button class="clear-btn" onclick="clearAll()">Clear</button>
   </header>
 
   <div id="connBanner" class="banner">Can't reach PC — please re-scan the QR code.</div>
@@ -808,21 +903,25 @@ fn build_mobile_html() -> &'static str {
   <div class="section">
     <h2>Send to Laptop</h2>
     <div class="card">
-      <textarea id="sendText" placeholder="Type or paste text/link to copy to laptop clipboard..."></textarea>
+      <textarea id="sendText" placeholder="Type or paste text or a link..."></textarea>
       <div class="row">
         <button class="btn" id="sendTextBtn" onclick="sendTextToLaptop()">Send Text</button>
         <span id="textStatus" class="status"></span>
       </div>
       <label class="file-label">
-        Choose Photo, Video, or File
-        <input type="file" id="fileInput" onchange="uploadFile(this)">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2"/></svg>
+        <span>Choose Photos or Files</span>
+        <input type="file" id="fileInput" multiple onchange="uploadFiles(this)">
       </label>
-      <div id="fileStatus" class="status"></div>
+      <div id="progressWrap" class="progress-wrap">
+        <div id="progressFill" class="progress-fill"></div>
+        <span id="progressText" class="progress-text">Uploading · 0%</span>
+      </div>
     </div>
   </div>
 
   <div class="section">
-    <h2>Dropped from Laptop</h2>
+    <h2>From Laptop</h2>
     <div id="list" class="list">
       <div class="empty">Waiting for drops from your laptop...</div>
     </div>
@@ -840,13 +939,11 @@ fn build_mobile_html() -> &'static str {
   function authHeaders(extra = {}) {
     return Object.assign({ "X-PhoneDrop-Token": authToken }, extra);
   }
-
   function showBanner(msg) {
     const b = document.getElementById("connBanner");
     b.textContent = msg;
     b.classList.add("show");
   }
-
   function hideBanner() {
     document.getElementById("connBanner").classList.remove("show");
   }
@@ -860,9 +957,13 @@ fn build_mobile_html() -> &'static str {
   function escapeHtml(str) {
     return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   }
+  function isImage(name) {
+    return /\.(png|jpe?g|webp|gif)$/i.test(name);
+  }
+
   async function sendTextToLaptop() {
     const ta = document.getElementById("sendText");
-    const status = document.getElementById("textStatus");
+    const btn = document.getElementById("sendTextBtn");
     const text = ta.value;
     if (!text.trim()) return;
     try {
@@ -878,41 +979,76 @@ fn build_mobile_html() -> &'static str {
       if (res.ok) {
         hideBanner();
         ta.value = "";
-        status.textContent = "Sent!";
-        setTimeout(() => { status.textContent = ""; }, 1800);
+        btn.textContent = "Sent";
+        btn.classList.add("success");
+        setTimeout(() => {
+          btn.textContent = "Send Text";
+          btn.classList.remove("success");
+        }, 1600);
       }
     } catch {
       showBanner("Can't reach PC — please re-scan the QR code.");
-      status.textContent = "Failed";
     }
   }
-  async function uploadFile(input) {
-    const file = input.files[0];
-    if (!file) return;
-    const status = document.getElementById("fileStatus");
-    status.textContent = "Uploading " + file.name + "...";
+
+  function uploadSingleFile(file, onProgress) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", "/api/upload-file?name=" + encodeURIComponent(file.name));
+      xhr.setRequestHeader("X-PhoneDrop-Token", authToken);
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) onProgress(e.loaded, e.total);
+      };
+      xhr.onload = () => {
+        if (xhr.status === 401) reject("401");
+        else if (xhr.status >= 200 && xhr.status < 300) resolve();
+        else reject("err");
+      };
+      xhr.onerror = () => reject("net");
+      xhr.send(file);
+    });
+  }
+
+  async function uploadFiles(input) {
+    const files = Array.from(input.files || []);
+    if (!files.length) return;
+    const wrap = document.getElementById("progressWrap");
+    const fill = document.getElementById("progressFill");
+    const text = document.getElementById("progressText");
+    wrap.classList.add("show");
+
+    const totalBytes = files.reduce((s, f) => s + f.size, 0) || 1;
+    let uploadedBefore = 0;
+
     try {
-      const res = await fetch("/api/upload-file?name=" + encodeURIComponent(file.name), {
-        method: "POST",
-        headers: authHeaders(),
-        body: file
-      });
-      if (res.status === 401) {
-        showBanner("Session expired — please re-scan the QR code.");
-        status.textContent = "Unauthorized";
-      } else if (res.ok) {
-        hideBanner();
-        status.textContent = "Sent " + file.name + "!";
-        setTimeout(() => { status.textContent = ""; }, 2500);
-      } else {
-        status.textContent = "Upload failed";
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i];
+        await uploadSingleFile(f, (loaded) => {
+          const pct = Math.min(99, Math.round(((uploadedBefore + loaded) / totalBytes) * 100));
+          fill.style.transform = `scaleX(${pct / 100})`;
+          text.textContent = files.length > 1
+            ? `Uploading ${files.length} items · ${pct}%`
+            : `Uploading · ${pct}%`;
+        });
+        uploadedBefore += f.size;
       }
-    } catch {
-      showBanner("Can't reach PC — please re-scan the QR code.");
-      status.textContent = "Upload error";
+      hideBanner();
+      fill.style.transform = "scaleX(1)";
+      text.textContent = "Sent!";
+      setTimeout(() => {
+        wrap.classList.remove("show");
+        fill.style.transform = "scaleX(0)";
+      }, 1500);
+    } catch (err) {
+      wrap.classList.remove("show");
+      fill.style.transform = "scaleX(0)";
+      showBanner(err === "401"
+        ? "Session expired — please re-scan the QR code."
+        : "Can't reach PC — please re-scan the QR code.");
     }
     input.value = "";
   }
+
   async function copyText(btn, text) {
     try {
       await navigator.clipboard.writeText(text);
@@ -925,13 +1061,14 @@ fn build_mobile_html() -> &'static str {
       document.body.removeChild(ta);
     }
     const orig = btn.textContent;
-    btn.textContent = "Copied!";
-    btn.style.background = "var(--success)";
+    btn.textContent = "Copied";
+    btn.classList.add("success");
     setTimeout(() => {
       btn.textContent = orig;
-      btn.style.background = "var(--accent)";
-    }, 1200);
+      btn.classList.remove("success");
+    }, 1400);
   }
+
   async function clearAll() {
     try {
       await fetch("/api/clear", { method: "POST", headers: authHeaders() });
@@ -940,6 +1077,7 @@ fn build_mobile_html() -> &'static str {
       showBanner("Can't reach PC — please re-scan the QR code.");
     }
   }
+
   async function fetchItems() {
     try {
       const res = await fetch("/api/items", { headers: authHeaders() });
@@ -963,21 +1101,40 @@ fn build_mobile_html() -> &'static str {
         card.className = "card";
         if (item.kind === "file") {
           const url = "/file/" + encodeURIComponent(item.filename) + "?token=" + encodeURIComponent(authToken);
+          const thumbHtml = isImage(item.filename)
+            ? `<img class="item-thumb" src="${url}" alt="">`
+            : "";
           card.innerHTML = `
-            <div class="title">${escapeHtml(item.filename)}</div>
-            <div class="meta">${formatBytes(item.size)}</div>
+            <div class="item-head">
+              ${thumbHtml}
+              <div class="item-info">
+                <div class="title">${escapeHtml(item.filename)}</div>
+                <div class="meta">${formatBytes(item.size)}</div>
+              </div>
+            </div>
             <a class="btn" href="${url}" download>Download</a>
           `;
         } else {
           const pre = document.createElement("div");
           pre.className = "text-body";
           pre.textContent = item.content;
+          const row = document.createElement("div");
+          row.className = "row";
           const btn = document.createElement("button");
           btn.className = "btn";
-          btn.textContent = "Copy Text";
+          btn.textContent = "Copy";
           btn.onclick = () => copyText(btn, item.content);
+          row.appendChild(btn);
+          if (/^https?:\/\//i.test(item.content.trim())) {
+            const link = document.createElement("a");
+            link.className = "btn secondary";
+            link.href = item.content.trim();
+            link.target = "_blank";
+            link.textContent = "Open";
+            row.appendChild(link);
+          }
           card.appendChild(pre);
-          card.appendChild(btn);
+          card.appendChild(row);
         }
         list.appendChild(card);
       }
