@@ -472,12 +472,16 @@ listen("phone-connected", () => {
   connDot.classList.add("active");
   if (recentPanel.classList.contains("open") && qrBody.style.display === "flex") {
     playConnectSound();
-    // Stay inside the already-open 340x430 window (no intermediate resize = no blank/jump flicker).
-    // Swap QR card -> orb -> connected pill synchronously in the same paint.
     hideAllViews();
     orbWrapper.style.display = "flex";
     orb.style.display = "flex";
-    orb.classList.add("connected");
+    orb.classList.remove("connected");
+    // Wait one paint so the 52x52 circle renders before expanding smoothly into the pill
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        orb.classList.add("connected");
+      });
+    });
 
     setTimeout(() => {
       orb.classList.remove("connected");
