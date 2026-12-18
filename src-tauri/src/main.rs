@@ -1036,7 +1036,19 @@ fn clear_all_drops(state: State<AppState>) {
 #[tauri::command]
 fn set_window_size(app: AppHandle, width: f64, height: f64) {
     if let Some(win) = app.get_webview_window("main") {
-        let _ = win.set_size(LogicalSize::new(width, height));
+        let scale = win.scale_factor().unwrap_or(1.0);
+        if let (Ok(pos), Ok(old_size)) = (win.outer_position(), win.outer_size()) {
+            let center_x = pos.x as f64 + (old_size.width as f64) / 2.0;
+            let center_y = pos.y as f64 + (old_size.height as f64) / 2.0;
+            let new_w = width * scale;
+            let new_h = height * scale;
+            let new_x = (center_x - new_w / 2.0).round() as i32;
+            let new_y = (center_y - new_h / 2.0).round() as i32;
+            let _ = win.set_size(LogicalSize::new(width, height));
+            let _ = win.set_position(tauri::PhysicalPosition::new(new_x, new_y));
+        } else {
+            let _ = win.set_size(LogicalSize::new(width, height));
+        }
     }
 }
 
