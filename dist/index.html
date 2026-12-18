@@ -638,33 +638,6 @@
     background: rgba(255, 255, 255, 0.22);
   }
 
-  /* Notification Badge Dot (outside clipped orb) */
-  .badge {
-    position: absolute;
-    top: 0;
-    right: 0;
-    width: 10px;
-    height: 10px;
-    border-radius: 50%;
-    background: #FF453A;
-    border: 1.5px solid #FFFFFF;
-    z-index: 10;
-    opacity: 0;
-    transform: scale(0.5);
-    transition: opacity 0.2s ease, transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
-    pointer-events: none;
-  }
-
-  .badge.visible {
-    opacity: 1;
-    transform: scale(1);
-  }
-
-  .orb.success .badge,
-  .orb.transferring .badge {
-    opacity: 0;
-  }
-
   /* Recent Drops Popover */
   .recent-panel {
     display: none;
@@ -848,7 +821,6 @@
   <div class="stage">
     <!-- Floating Orb -->
     <div class="orb-wrapper" id="orbWrapper">
-      <div class="badge" id="badge"></div>
       <div id="orb" class="orb" data-tauri-drag-region>
         <div class="ripple"></div>
       <svg class="progress-ring" viewBox="0 0 58 58">
@@ -937,7 +909,6 @@
 
   const orbWrapper = document.getElementById("orbWrapper");
   const orb = document.getElementById("orb");
-  const badge = document.getElementById("badge");
   const menu = document.getElementById("menu");
   const recentPanel = document.getElementById("recentPanel");
   const recentBody = document.getElementById("recentBody");
@@ -1072,7 +1043,6 @@
   }
 
   async function showRecent() {
-    badge.classList.remove("visible");
     const items = await invoke("get_received_items");
     hideAllViews();
     qrBody.style.display = "none";
@@ -1349,7 +1319,6 @@
 
   listen("drop-received", () => {
     playDropSound();
-    badge.classList.add("visible");
     triggerSuccess();
   });
 
@@ -1405,7 +1374,7 @@
         orb.classList.remove("connected");
         setTimeout(() => {
           invoke("set_window_size", { width: 84, height: 84 });
-        }, 520);
+        }, 550);
       }, 2600);
     }
   });
