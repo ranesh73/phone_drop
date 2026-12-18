@@ -637,6 +637,38 @@
     display: flex;
   }
 
+  .recent-header-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .recent-body {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+  }
+
+  .qr-body {
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+  }
+
+  .qr-hint {
+    font-size: 10px;
+    color: rgba(255, 255, 255, 0.48);
+    text-align: center;
+    line-height: 1.3;
+  }
+
+  .full-btn {
+    width: 100%;
+  }
+
   .qr-close:hover {
     background: rgba(255, 255, 255, 0.22);
   }
@@ -900,7 +932,7 @@
     <!-- Single Expanded Card (Recent Drops / QR Code) -->
     <div id="recentPanel" class="recent-panel">
       <div class="recent-header" data-tauri-drag-region>
-        <div style="display:flex;align-items:center;gap:8px;">
+        <div class="recent-header-left">
           <div class="seg-wrap">
             <div class="seg-indicator" id="segIndicator"></div>
             <button class="seg-btn" id="tabRecent">Recent</button>
@@ -910,16 +942,16 @@
         </div>
         <button class="recent-close" id="btnRecentClose"><span class="close-icon">✕</span></button>
       </div>
-      <div id="recentBody" class="tab-body" style="display:flex;flex-direction:column;gap:8px;">
+      <div id="recentBody" class="tab-body recent-body">
         <div class="recent-list" id="recentList"></div>
         <div class="recent-footer">
           <button class="footer-btn" id="btnRecentFolder">Open Received Folder</button>
         </div>
       </div>
-      <div id="qrBody" class="tab-body" style="display:none;flex-direction:column;align-items:center;gap:12px;width:100%;">
+      <div id="qrBody" class="tab-body qr-body">
         <div class="qr-box" id="qrBox"></div>
-        <div style="font-size:10px;color:rgba(255,255,255,0.48);text-align:center;line-height:1.3;">Can't connect? Check Windows Firewall and allow Private/Public networks.</div>
-        <button class="footer-btn" id="btnRegenToken" style="width:100%;">Regenerate Token</button>
+        <div class="qr-hint">Can't connect? Check Windows Firewall and allow Private/Public networks.</div>
+        <button class="footer-btn full-btn" id="btnRegenToken">Regenerate Token</button>
       </div>
     </div>
 
