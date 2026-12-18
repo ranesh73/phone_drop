@@ -65,7 +65,7 @@
     backdrop-filter: blur(24px);
     -webkit-backdrop-filter: blur(24px);
     border: 1px solid rgba(255, 255, 255, 0.14);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+    box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.22), 0 8px 24px rgba(0, 0, 0, 0.28);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -85,9 +85,91 @@
   .orb:hover,
   .orb.drag-over,
   .orb.transferring,
+  .orb.uploading,
   .orb.success,
   .orb.connected {
     opacity: 1;
+  }
+
+  /* Live Transfer Pill */
+  .orb.uploading {
+    width: 196px;
+    height: 52px;
+    border-radius: 999px;
+    background: rgba(20, 20, 22, 0.88);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    transition:
+      width 0.45s cubic-bezier(0.22, 1.28, 0.36, 1),
+      background-color 0.25s ease;
+  }
+
+  .orb.uploading .icon-drop-layer {
+    opacity: 0;
+    transform: scale(0.82);
+  }
+
+  .upload-label {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 16px;
+    color: #FFFFFF;
+    font-size: 12.5px;
+    font-weight: 500;
+    letter-spacing: -0.015em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    opacity: 0;
+    transform: scale(0.86);
+    pointer-events: none;
+    transition: transform 0.22s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.2s ease;
+  }
+
+  .orb.uploading .upload-label {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  .upload-bar {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    height: 2px;
+    width: 0%;
+    background: #30D158;
+    opacity: 0;
+    transition: width 0.12s linear, opacity 0.15s ease;
+    pointer-events: none;
+  }
+
+  .orb.uploading .upload-bar {
+    opacity: 1;
+  }
+
+  /* Drag-over tray icon cross-fade */
+  .icon-tray-layer {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    opacity: 0;
+    transform: scale(0.82);
+    transition: transform 0.2s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.18s ease;
+  }
+
+  .orb.drag-over .icon-drop-layer {
+    opacity: 0;
+    transform: scale(0.82);
+  }
+
+  .orb.drag-over .icon-tray-layer {
+    opacity: 1;
+    transform: scale(1);
   }
 
   /* Dynamic Island Connected Capsule */
@@ -152,10 +234,8 @@
   /* Drag-over state */
   .orb.drag-over {
     transform: scale(1.12);
-    border-color: #FFFFFF;
-    box-shadow:
-      0 0 22px rgba(255, 255, 255, 0.45),
-      0 10px 28px rgba(0, 0, 0, 0.42);
+    border-color: rgba(255, 255, 255, 0.9);
+    box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.45), 0 10px 28px rgba(10, 132, 255, 0.28);
   }
 
   /* Success / Sent / Received state */
@@ -382,6 +462,127 @@
     cursor: pointer;
   }
 
+  /* Segmented Control + Live Dot */
+  .seg-wrap {
+    position: relative;
+    display: flex;
+    background: rgba(255, 255, 255, 0.08);
+    border-radius: 9px;
+    padding: 2px;
+    gap: 2px;
+  }
+
+  .seg-indicator {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 68px;
+    height: calc(100% - 4px);
+    background: rgba(255, 255, 255, 0.22);
+    border-radius: 7px;
+    transition: transform 0.28s cubic-bezier(0.32, 0.72, 0, 1);
+    pointer-events: none;
+  }
+
+  .seg-btn {
+    position: relative;
+    z-index: 1;
+    width: 68px;
+    background: transparent;
+    border: none;
+    color: #FFFFFF;
+    font-size: 11.5px;
+    font-weight: 500;
+    padding: 4px 0;
+    border-radius: 7px;
+    cursor: pointer;
+    text-align: center;
+  }
+
+  .conn-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #30D158;
+    display: none;
+    animation: dot-pulse 2.2s ease-in-out infinite;
+  }
+
+  .conn-dot.active {
+    display: inline-block;
+  }
+
+  @keyframes dot-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.45; }
+  }
+
+  .copy-url-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    background: rgba(255, 255, 255, 0.12);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: rgba(255, 255, 255, 0.86);
+    font-size: 11px;
+    font-weight: 500;
+    padding: 5px 11px;
+    border-radius: 999px;
+    cursor: pointer;
+    max-width: 248px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    transition: background 0.18s ease, transform 0.15s ease;
+  }
+
+  .copy-url-pill:hover {
+    background: rgba(255, 255, 255, 0.2);
+  }
+
+  .copy-url-pill:active {
+    transform: scale(0.96);
+  }
+
+  .thumb-img {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    object-fit: cover;
+    flex-shrink: 0;
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  .type-badge {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .item-ctx-menu {
+    position: fixed;
+    display: none;
+    flex-direction: column;
+    width: 156px;
+    background: rgba(24, 24, 28, 0.94);
+    backdrop-filter: blur(24px);
+    -webkit-backdrop-filter: blur(24px);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 12px;
+    padding: 5px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+    z-index: 99;
+  }
+
+  .item-ctx-menu.open {
+    display: flex;
+  }
+
   .qr-close:hover {
     background: rgba(255, 255, 255, 0.22);
   }
@@ -604,6 +805,17 @@
           <path d="M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2" />
         </svg>
       </div>
+      <!-- Drag-over downward tray icon -->
+      <div class="icon-tray-layer">
+        <svg class="icon-drop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 4v12" />
+          <path d="M7 11l5 5 5-5" />
+          <path d="M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2" />
+        </svg>
+      </div>
+      <!-- Live upload progress label & bar -->
+      <span class="upload-label" id="uploadLabel">Uploading...</span>
+      <div class="upload-bar" id="uploadBar"></div>
       <!-- Animated pure white checkmark (no inner circle) -->
       <svg class="icon-check" viewBox="0 0 32 32">
         <path class="check-path" d="M7 16.5L13.2 22.5L25 9.5" />
@@ -630,9 +842,13 @@
     <!-- Single Expanded Card (Recent Drops / QR Code) -->
     <div id="recentPanel" class="recent-panel">
       <div class="recent-header" data-tauri-drag-region>
-        <div style="display:flex;gap:6px;">
-          <button class="mini-btn" id="tabRecent" style="background:rgba(255,255,255,0.28);">Recent</button>
-          <button class="mini-btn" id="tabQr">QR Code</button>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <div class="seg-wrap">
+            <div class="seg-indicator" id="segIndicator"></div>
+            <button class="seg-btn" id="tabRecent">Recent</button>
+            <button class="seg-btn" id="tabQr">QR Code</button>
+          </div>
+          <span class="conn-dot" id="connDot" title="Phone connected"></span>
         </div>
         <button class="recent-close" id="btnRecentClose">✕</button>
       </div>
@@ -644,10 +860,17 @@
       </div>
       <div id="qrBody" class="tab-body" style="display:none;flex-direction:column;align-items:center;gap:8px;padding:4px 0;">
         <div class="qr-box" id="qrBox"></div>
-        <div class="qr-url">Scan with your phone</div>
+        <button class="copy-url-pill" id="btnCopyUrl" title="Copy URL">Copy URL</button>
         <div style="font-size:10px;color:rgba(255,255,255,0.48);text-align:center;line-height:1.3;">Can't connect? Check Windows Firewall and allow Private/Public networks.</div>
         <button class="footer-btn" id="btnRegenToken" style="width:100%;margin-top:2px;">Regenerate Token</button>
       </div>
+    </div>
+
+    <!-- Right-Click Item Context Menu -->
+    <div id="itemCtxMenu" class="item-ctx-menu">
+      <button class="menu-item" id="ctxCopy">Copy</button>
+      <button class="menu-item" id="ctxFolder">Open Folder</button>
+      <button class="menu-item danger" id="ctxRemove">Remove from List</button>
     </div>
   </div>
 
@@ -661,14 +884,25 @@
   const recentPanel = document.getElementById("recentPanel");
   const recentBody = document.getElementById("recentBody");
   const qrBody = document.getElementById("qrBody");
+  const segIndicator = document.getElementById("segIndicator");
+  const connDot = document.getElementById("connDot");
   const tabRecent = document.getElementById("tabRecent");
   const tabQr = document.getElementById("tabQr");
   const recentList = document.getElementById("recentList");
   const qrBox = document.getElementById("qrBox");
+  const btnCopyUrl = document.getElementById("btnCopyUrl");
+  const uploadLabel = document.getElementById("uploadLabel");
+  const uploadBar = document.getElementById("uploadBar");
+  const itemCtxMenu = document.getElementById("itemCtxMenu");
+  const ctxCopy = document.getElementById("ctxCopy");
+  const ctxFolder = document.getElementById("ctxFolder");
+  const ctxRemove = document.getElementById("ctxRemove");
 
   let resetTimer = null;
   let downPos = null;
   let audioCtx = null;
+  let currentServerUrl = "";
+  let ctxItem = null;
 
   function playTone(freq, duration, delay = 0, gainVal = 0.045) {
     try {
@@ -720,6 +954,7 @@
     menu.style.display = "none";
     recentPanel.classList.remove("open");
     recentPanel.style.display = "none";
+    itemCtxMenu.classList.remove("open");
   }
 
   async function showOrb() {
@@ -738,12 +973,13 @@
   async function showQr() {
     const info = await invoke("get_server_info");
     hideAllViews();
+    currentServerUrl = info.url;
     qrBox.innerHTML = info.qr_svg;
+    btnCopyUrl.textContent = info.url.replace(/^https?:\/\//, "").split("/?")[0];
     recentBody.style.display = "none";
     qrBody.style.display = "flex";
-    tabQr.style.background = "rgba(255,255,255,0.28)";
-    tabRecent.style.background = "rgba(255,255,255,0.14)";
-    await invoke("set_window_size", { width: 308, height: 372 });
+    segIndicator.style.transform = "translateX(70px)";
+    await invoke("set_window_size", { width: 308, height: 392 });
     recentPanel.style.display = "flex";
     recentPanel.classList.add("open");
   }
@@ -753,14 +989,30 @@
     return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   }
 
+  function getTypeBadge(item) {
+    if (item.kind === "text") {
+      return { bg: "rgba(10, 132, 255, 0.2)", color: "#0A84FF", svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h12M4 17h8"/></svg>' };
+    }
+    const ext = (item.filename.split(".").pop() || "").toLowerCase();
+    if (ext === "pdf") {
+      return { bg: "rgba(255, 69, 58, 0.2)", color: "#FF453A", svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>' };
+    }
+    if (["zip", "rar", "7z", "tar", "gz"].includes(ext)) {
+      return { bg: "rgba(255, 159, 10, 0.2)", color: "#FF9F0A", svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg>' };
+    }
+    if (["mp4", "mov", "mkv", "avi", "mp3", "wav", "m4a"].includes(ext)) {
+      return { bg: "rgba(191, 90, 242, 0.2)", color: "#BF5AF2", svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>' };
+    }
+    return { bg: "rgba(255, 255, 255, 0.12)", color: "#FFFFFF", svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>' };
+  }
+
   async function showRecent() {
     badge.classList.remove("visible");
     const items = await invoke("get_received_items");
     hideAllViews();
     qrBody.style.display = "none";
     recentBody.style.display = "flex";
-    tabRecent.style.background = "rgba(255,255,255,0.28)";
-    tabQr.style.background = "rgba(255,255,255,0.14)";
+    segIndicator.style.transform = "translateX(0px)";
     recentList.innerHTML = "";
     if (!items.length) {
       recentList.innerHTML = '<div class="recent-empty">No items received from phone yet.</div>';
@@ -768,8 +1020,42 @@
       for (const item of items) {
         const card = document.createElement("div");
         card.className = "recent-item";
+
+        card.addEventListener("contextmenu", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          ctxItem = item;
+          ctxFolder.style.display = item.kind === "file" ? "block" : "none";
+          itemCtxMenu.style.left = Math.min(e.clientX, 130) + "px";
+          itemCtxMenu.style.top = Math.min(e.clientY, 240) + "px";
+          itemCtxMenu.classList.add("open");
+        });
+
         const row = document.createElement("div");
         row.className = "recent-row";
+
+        const badgeInfo = getTypeBadge(item);
+        const iconEl = document.createElement("div");
+        iconEl.className = "type-badge";
+        iconEl.style.background = badgeInfo.bg;
+        iconEl.style.color = badgeInfo.color;
+        iconEl.innerHTML = badgeInfo.svg;
+        row.appendChild(iconEl);
+
+        if (item.kind === "file") {
+          const ext = (item.filename.split(".").pop() || "").toLowerCase();
+          if (["png", "jpg", "jpeg", "webp", "gif"].includes(ext)) {
+            invoke("get_received_thumbnail", { filename: item.filename }).then((dataUrl) => {
+              if (dataUrl) {
+                const img = document.createElement("img");
+                img.className = "thumb-img";
+                img.src = dataUrl;
+                iconEl.replaceWith(img);
+              }
+            });
+          }
+        }
+
         const name = document.createElement("div");
         name.className = "recent-name";
         const time = document.createElement("div");
@@ -780,7 +1066,7 @@
         actions.className = "recent-actions";
 
         if (item.kind === "file") {
-          name.textContent = "📄 " + item.filename;
+          name.textContent = item.filename;
           const btnOpen = document.createElement("button");
           btnOpen.className = "mini-btn";
           btnOpen.textContent = "Open";
@@ -827,7 +1113,7 @@
     recentPanel.classList.add("open");
   }
 
-  // Click (without dragging) opens Recent Drops popover
+  // Click (without dragging) opens Recent Drops popover; drag triggers soft edge-snap
   orb.addEventListener("pointerdown", (e) => {
     if (e.button === 0) downPos = { x: e.clientX, y: e.clientY };
   });
@@ -839,6 +1125,8 @@
       downPos = null;
       if (dx < 5 && dy < 5) {
         showRecent();
+      } else {
+        invoke("snap_to_edge");
       }
     }
   });
@@ -902,7 +1190,47 @@
 
   document.getElementById("btnRegenToken").addEventListener("click", async () => {
     const info = await invoke("regenerate_token");
+    currentServerUrl = info.url;
     qrBox.innerHTML = info.qr_svg;
+    btnCopyUrl.textContent = info.url.replace(/^https?:\/\//, "").split("/?")[0];
+  });
+
+  btnCopyUrl.addEventListener("click", async () => {
+    if (!currentServerUrl) return;
+    await invoke("copy_text_to_clipboard", { text: currentServerUrl });
+    btnCopyUrl.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#30D158" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg><span>Copied</span>';
+    setTimeout(() => {
+      btnCopyUrl.textContent = currentServerUrl.replace(/^https?:\/\//, "").split("/?")[0];
+    }, 1800);
+  });
+
+  document.addEventListener("click", () => {
+    itemCtxMenu.classList.remove("open");
+  });
+
+  ctxCopy.addEventListener("click", async () => {
+    if (!ctxItem) return;
+    if (ctxItem.kind === "file") {
+      await invoke("copy_received_file_path", { filename: ctxItem.filename });
+    } else {
+      await invoke("copy_text_to_clipboard", { text: ctxItem.content });
+    }
+    itemCtxMenu.classList.remove("open");
+  });
+
+  ctxFolder.addEventListener("click", async () => {
+    if (ctxItem && ctxItem.kind === "file") {
+      await invoke("reveal_received_file", { filename: ctxItem.filename });
+    }
+    itemCtxMenu.classList.remove("open");
+  });
+
+  ctxRemove.addEventListener("click", async () => {
+    if (ctxItem) {
+      await invoke("remove_received_item", { id: ctxItem.id });
+      showRecent();
+    }
+    itemCtxMenu.classList.remove("open");
   });
 
   listen("tray-show-qr", () => {
@@ -966,7 +1294,26 @@
     triggerSuccess();
   });
 
+  listen("upload-progress", async (e) => {
+    const { filename, percent } = e.payload;
+    if (orb.style.display === "none") return;
+    if (!orb.classList.contains("uploading")) {
+      await invoke("set_window_size", { width: 224, height: 96 });
+      orb.classList.add("uploading");
+    }
+    const shortName = filename.length > 14 ? filename.slice(0, 12) + "…" : filename;
+    uploadLabel.textContent = `${shortName} · ${percent}%`;
+    uploadBar.style.width = `${percent}%`;
+  });
+
+  listen("upload-complete", () => {
+    orb.classList.remove("uploading");
+    uploadBar.style.width = "0%";
+    invoke("set_window_size", { width: 84, height: 84 });
+  });
+
   listen("phone-connected", async () => {
+    connDot.classList.add("active");
     if (recentPanel.classList.contains("open") && qrBody.style.display === "flex") {
       playConnectSound();
       hideAllViews();

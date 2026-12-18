@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::menu::{MenuBuilder, MenuItemBuilder};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, DragDropEvent, Emitter, LogicalSize, Manager, State, WindowEvent};
@@ -156,6 +156,12 @@ impl SharedState {
 }
 
 struct AppState(Arc<Mutex<SharedState>>);
+
+#[derive(Clone, Serialize)]
+struct UploadProgress {
+    filename: String,
+    percent: u8,
+}
 
 #[derive(Serialize)]
 struct ServerInfo {
@@ -496,6 +502,12 @@ fn start_web_server(server: Server, state: Arc<Mutex<SharedState>>, app: AppHand
                                 .unwrap_or_else(|_| raw.to_string())
                         });
 
+                    let content_length: Option<u64> = request
+                        .headers()
+                        .iter()
+                        .find(|h| h.field.equiv("Content-Length"))
+                        .and_then(|h| h.value.as_str().trim().parse::<u64>().ok());
+
                     let raw_name = extract_query_param(&url, "name")
                         .or(header_name)
                         .unwrap_or_else(|| format!("upload_{}.bin", now_secs()));
@@ -525,6 +537,7 @@ fn start_web_server(server: Server, state: Arc<Mutex<SharedState>>, app: AppHand
                     let mut total: u64 = 0;
                     let mut too_large = false;
                     let mut io_err = false;
+                    let mut last_emit = Instant::now();
                     let reader = request.as_reader();
 
                     loop {
@@ -539,6 +552,20 @@ fn start_web_server(server: Server, state: Arc<Mutex<SharedState>>, app: AppHand
                                 if file.write_all(&buf[..n]).is_err() {
                                     io_err = true;
                                     break;
+                                }
+                                if last_emit.elapsed().as_millis() >= 80 {
+                                    let percent = content_length
+                                        .filter(|&len| len > 0)
+                                        .map(|len| ((total * 100) / len).min(99) as u8)
+                                        .unwrap_or(50);
+                                    let _ = app.emit(
+                                        "upload-progress",
+                                        UploadProgress {
+                                            filename: dest_name.clone(),
+                                            percent,
+                                        },
+                                    );
+                                    last_emit = Instant::now();
                                 }
                             }
                             Err(_) => {
@@ -568,7 +595,8 @@ fn start_web_server(server: Server, state: Arc<Mutex<SharedState>>, app: AppHand
                         continue;
                     }
 
-                    state.lock().unwrap().add_received_file(dest_name, total);
+                    state.lock().unwrap().add_received_file(dest_name.clone(), total);
+                    let _ = app.emit("upload-complete", dest_name);
                     let _ = app.emit("drop-received", "file");
                     let header =
                         Header::from_bytes("Content-Type", "application/json; charset=utf-8")
@@ -1104,6 +1132,94 @@ fn open_url(url: String) {
 }
 
 #[tauri::command]
+fn remove_received_item(state: State<AppState>, id: u64) {
+    state
+        .0
+        .lock()
+        .unwrap()
+        .received_items
+        .retain(|item| match item {
+            DropItem::File { id: item_id, .. } | DropItem::Text { id: item_id, .. } => {
+                *item_id != id
+            }
+        });
+}
+
+#[tauri::command]
+fn copy_received_file_path(state: State<AppState>, filename: String) {
+    let Some(safe_name) = sanitize_filename(&filename) else {
+        return;
+    };
+    let path = state.0.lock().unwrap().received_dir.join(safe_name);
+    if let Ok(mut clipboard) = arboard::Clipboard::new() {
+        let _ = clipboard.set_text(path.to_string_lossy().to_string());
+    }
+}
+
+#[tauri::command]
+fn get_received_thumbnail(state: State<AppState>, filename: String) -> Option<String> {
+    let safe_name = sanitize_filename(&filename)?;
+    let path = state.0.lock().unwrap().received_dir.join(&safe_name);
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())?;
+    let mime = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        _ => return None,
+    };
+    let meta = fs::metadata(&path).ok()?;
+    if meta.len() > 15 * 1024 * 1024 {
+        return None;
+    }
+    let bytes = fs::read(&path).ok()?;
+    const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut b64 = String::with_capacity(((bytes.len() + 2) / 3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as usize;
+        let b1 = if chunk.len() > 1 { chunk[1] as usize } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as usize } else { 0 };
+        b64.push(TABLE[b0 >> 2] as char);
+        b64.push(TABLE[((b0 & 3) << 4) | (b1 >> 4)] as char);
+        b64.push(if chunk.len() > 1 { TABLE[((b1 & 15) << 2) | (b2 >> 6)] as char } else { '=' });
+        b64.push(if chunk.len() > 2 { TABLE[b2 & 63] as char } else { '=' });
+    }
+    Some(format!("data:{};base64,{}", mime, b64))
+}
+
+#[tauri::command]
+fn snap_to_edge(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let scale = win.scale_factor().unwrap_or(1.0);
+        if let (Ok(Some(monitor)), Ok(pos), Ok(size)) =
+            (win.current_monitor(), win.outer_position(), win.outer_size())
+        {
+            let mon_pos = monitor.position();
+            let mon_size = monitor.size();
+            let threshold = (28.0 * scale).round() as i32;
+            let margin = (12.0 * scale).round() as i32;
+
+            let left_edge = mon_pos.x;
+            let right_edge = mon_pos.x + mon_size.width as i32;
+            let win_right = pos.x + size.width as i32;
+
+            let mut new_x = pos.x;
+            if (pos.x - left_edge).abs() <= threshold {
+                new_x = left_edge + margin;
+            } else if (right_edge - win_right).abs() <= threshold {
+                new_x = right_edge - size.width as i32 - margin;
+            }
+            if new_x != pos.x {
+                let _ = win.set_position(tauri::PhysicalPosition::new(new_x, pos.y));
+            }
+        }
+    }
+}
+
+#[tauri::command]
 fn quit_app(app: AppHandle) {
     app.exit(0);
 }
@@ -1146,6 +1262,10 @@ fn main() {
             reveal_received_file,
             copy_text_to_clipboard,
             open_url,
+            remove_received_item,
+            copy_received_file_path,
+            get_received_thumbnail,
+            snap_to_edge,
             quit_app
         ])
         .setup(move |app| {
