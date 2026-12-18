@@ -3,22 +3,29 @@
 use qrcode::render::svg;
 use qrcode::QrCode;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::menu::{CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, DragDropEvent, Emitter, LogicalSize, Manager, State, WindowEvent};
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
+use url::Url;
 
 const BASE_PORT: u16 = 5055;
 const MAX_FILE_BYTES: u64 = 500 * 1024 * 1024; // 500 MB
 const MAX_TEXT_BYTES: usize = 100 * 1024; // 100 KB
+const AUTH_MAX_FAILURES: u32 = 5;
+const AUTH_WINDOW: Duration = Duration::from_secs(60);
+const DANGEROUS_EXTENSIONS: &[&str] = &[
+    "exe", "bat", "cmd", "ps1", "lnk", "scr", "msi", "js", "vbs", "hta", "com", "pif", "jar", "reg",
+];
 
 #[derive(Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -38,7 +45,6 @@ enum DropItem {
 
 #[derive(Clone, Serialize, Deserialize)]
 struct AppConfig {
-    token: String,
     first_run_done: bool,
     #[serde(default)]
     muted: bool,
@@ -57,6 +63,8 @@ struct SharedState {
     config_path: PathBuf,
     token: String,
     base_url: String,
+    allowed_hosts: Vec<String>,
+    auth_failures: HashMap<IpAddr, (u32, Instant)>,
     is_first_run: bool,
     phone_connected_emitted: bool,
     muted: bool,
@@ -65,12 +73,14 @@ struct SharedState {
 }
 
 impl SharedState {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         drops_dir: PathBuf,
         received_dir: PathBuf,
         config_path: PathBuf,
         token: String,
         base_url: String,
+        allowed_hosts: Vec<String>,
         is_first_run: bool,
         muted: bool,
         orb_center_x: Option<i32>,
@@ -85,11 +95,42 @@ impl SharedState {
             config_path,
             token,
             base_url,
+            allowed_hosts,
+            auth_failures: HashMap::new(),
             is_first_run,
             phone_connected_emitted: false,
             muted,
             orb_center_x,
             orb_center_y,
+        }
+    }
+
+    fn save_current_config(&self) {
+        let cfg = AppConfig {
+            first_run_done: true,
+            muted: self.muted,
+            orb_center_x: self.orb_center_x,
+            orb_center_y: self.orb_center_y,
+        };
+        let _ = save_config(&self.config_path, &cfg);
+    }
+
+    fn find_received_file(&self, id: u64) -> Option<(String, PathBuf)> {
+        let filename = self.received_items.iter().find_map(|item| match item {
+            DropItem::File {
+                id: item_id,
+                filename,
+                ..
+            } if *item_id == id => Some(filename.clone()),
+            _ => None,
+        })?;
+        let safe_name = sanitize_filename(&filename)?;
+        let canon_dir = fs::canonicalize(&self.received_dir).ok()?;
+        let canon_path = fs::canonicalize(canon_dir.join(&safe_name)).ok()?;
+        if canon_path.is_file() && canon_path.starts_with(&canon_dir) {
+            Some((safe_name, canon_path))
+        } else {
+            None
         }
     }
 
@@ -192,9 +233,18 @@ fn now_secs() -> u64 {
 }
 
 fn generate_token() -> String {
-    let mut bytes = [0u8; 16];
-    let _ = getrandom::getrandom(&mut bytes);
+    let mut bytes = [0u8; 16]; // 128 bits from OS CSPRNG
+    getrandom::getrandom(&mut bytes).expect("OS CSPRNG failed while generating pairing token");
     bytes.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+fn is_dangerous_extension(filename: &str) -> bool {
+    let trimmed = filename.trim_end_matches(|c| c == '.' || c == ' ');
+    let ext = Path::new(trimmed)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase());
+    matches!(ext.as_deref(), Some(e) if DANGEROUS_EXTENSIONS.contains(&e))
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
@@ -211,18 +261,15 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 fn load_or_create_config(config_path: &Path) -> (AppConfig, bool) {
     if let Ok(data) = fs::read_to_string(config_path) {
         if let Ok(mut cfg) = serde_json::from_str::<AppConfig>(&data) {
-            if cfg.token.len() == 32 {
-                let is_first = !cfg.first_run_done;
-                if is_first {
-                    cfg.first_run_done = true;
-                    let _ = save_config(config_path, &cfg);
-                }
-                return (cfg, is_first);
+            let is_first = !cfg.first_run_done;
+            if is_first {
+                cfg.first_run_done = true;
+                let _ = save_config(config_path, &cfg);
             }
+            return (cfg, is_first);
         }
     }
     let cfg = AppConfig {
-        token: generate_token(),
         first_run_done: true,
         muted: false,
         orb_center_x: None,
@@ -339,22 +386,74 @@ fn extract_query_param(url: &str, key: &str) -> Option<String> {
     None
 }
 
-fn extract_token(request: &Request, url: &str) -> Option<String> {
-    if let Some(tok) = extract_query_param(url, "token") {
-        return Some(tok);
-    }
-    for h in request.headers() {
-        if h.field.equiv("X-PhoneDrop-Token") {
-            return Some(h.value.as_str().trim().to_string());
+fn extract_header(request: &Request, name: &'static str) -> Option<String> {
+    request
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv(name))
+        .map(|h| h.value.as_str().trim().to_string())
+}
+
+fn extract_token(request: &Request, url: &str, allow_query: bool) -> Option<String> {
+    if let Some(tok) = extract_header(request, "X-PhoneDrop-Token") {
+        if !tok.is_empty() {
+            return Some(tok);
         }
-        if h.field.equiv("Authorization") {
-            let val = h.value.as_str().trim();
-            if let Some(bearer) = val.strip_prefix("Bearer ") {
-                return Some(bearer.trim().to_string());
+    }
+    if allow_query {
+        if let Some(tok) = extract_query_param(url, "token") {
+            if !tok.is_empty() {
+                return Some(tok);
             }
         }
     }
     None
+}
+
+fn is_valid_host(request: &Request, allowed_hosts: &[String]) -> bool {
+    let Some(host) = extract_header(request, "Host") else {
+        return false;
+    };
+    let host_lower = host.to_ascii_lowercase();
+    allowed_hosts
+        .iter()
+        .any(|allowed| allowed.eq_ignore_ascii_case(&host_lower))
+}
+
+fn client_ip(request: &Request) -> IpAddr {
+    request
+        .remote_addr()
+        .map(SocketAddr::ip)
+        .unwrap_or(IpAddr::from([127, 0, 0, 1]))
+}
+
+fn is_rate_limited(state: &Mutex<SharedState>, ip: IpAddr) -> bool {
+    let mut guard = state.lock().unwrap();
+    if let Some((count, window_start)) = guard.auth_failures.get(&ip).copied() {
+        if window_start.elapsed() >= AUTH_WINDOW {
+            guard.auth_failures.remove(&ip);
+            false
+        } else {
+            count >= AUTH_MAX_FAILURES
+        }
+    } else {
+        false
+    }
+}
+
+fn record_auth_failure(state: &Mutex<SharedState>, ip: IpAddr) {
+    let mut guard = state.lock().unwrap();
+    let now = Instant::now();
+    let entry = guard.auth_failures.entry(ip).or_insert((0, now));
+    if now.duration_since(entry.1) >= AUTH_WINDOW {
+        *entry = (1, now);
+    } else {
+        entry.0 = entry.0.saturating_add(1);
+    }
+}
+
+fn clear_auth_failure(state: &Mutex<SharedState>, ip: IpAddr) {
+    state.lock().unwrap().auth_failures.remove(&ip);
 }
 
 fn pick_best_lan_ip() -> String {
@@ -436,21 +535,53 @@ fn handle_http_request(mut request: Request, state: Arc<Mutex<SharedState>>, app
             let url = request.url().to_string();
             let path_only = url.split('?').next().unwrap_or(&url);
             let method = request.method().clone();
+            let remote_ip = client_ip(&request);
+
+            // Validate Host header against LAN IP / localhost / 127.0.0.1 to prevent DNS rebinding
+            let host_ok = {
+                let guard = state.lock().unwrap();
+                is_valid_host(&request, &guard.allowed_hosts)
+            };
+            if !host_ok {
+                let _ = request.respond(
+                    Response::from_string("Forbidden: invalid Host header")
+                        .with_status_code(StatusCode(403)),
+                );
+                return;
+            }
+
+            // Per-IP rate limiting on failed authentication attempts
+            if is_rate_limited(&state, remote_ip) {
+                let retry_after = Header::from_bytes("Retry-After", "60").unwrap();
+                let _ = request.respond(
+                    Response::from_string("Too Many Requests: please wait before retrying")
+                        .with_header(retry_after)
+                        .with_status_code(StatusCode(429)),
+                );
+                return;
+            }
+
+            // Allow ?token= only on GET / (pairing QR/link) and GET /file/<name> (browser downloads/thumbnails).
+            // All /api/* endpoints strictly require the X-PhoneDrop-Token header.
+            let allow_query_token =
+                method == Method::Get && (path_only == "/" || path_only.starts_with("/file/"));
 
             let expected_token = state.lock().unwrap().token.clone();
-            let provided_token = extract_token(&request, &url);
+            let provided_token = extract_token(&request, &url, allow_query_token);
             let authorized = provided_token
                 .as_deref()
                 .map(|t| constant_time_eq(t.as_bytes(), expected_token.as_bytes()))
                 .unwrap_or(false);
 
             if !authorized {
+                record_auth_failure(&state, remote_ip);
                 let _ = request.respond(
                     Response::from_string("Unauthorized: missing or invalid pairing token")
                         .with_status_code(StatusCode(401)),
                 );
                 return;
             }
+            clear_auth_failure(&state, remote_ip);
 
             match (method, path_only) {
                 (Method::Get, "/") => {
@@ -1249,14 +1380,8 @@ fn regenerate_token(state: State<AppState>) -> ServerInfo {
     let mut guard = state.0.lock().unwrap();
     guard.token = generate_token();
     guard.phone_connected_emitted = false;
-    let cfg = AppConfig {
-        token: guard.token.clone(),
-        first_run_done: true,
-        muted: guard.muted,
-        orb_center_x: guard.orb_center_x,
-        orb_center_y: guard.orb_center_y,
-    };
-    let _ = save_config(&guard.config_path, &cfg);
+    guard.auth_failures.clear();
+    guard.save_current_config();
     let url = guard.full_url();
     build_server_info(&url)
 }
@@ -1305,29 +1430,27 @@ fn get_received_items(state: State<AppState>) -> Vec<DropItem> {
 }
 
 #[tauri::command]
-fn open_received_file(state: State<AppState>, filename: String) {
-    let Some(safe_name) = sanitize_filename(&filename) else {
+fn open_received_file(state: State<AppState>, id: u64) {
+    let found = state.0.lock().unwrap().find_received_file(id);
+    let Some((safe_name, canon_path)) = found else {
         return;
     };
-    let path = state.0.lock().unwrap().received_dir.join(safe_name);
-    if path.is_file() {
-        let _ = Command::new("cmd")
-            .args(["/C", "start", "", &path.to_string_lossy()])
-            .spawn();
+    // Never launch dangerous/executable extensions
+    if is_dangerous_extension(&safe_name) {
+        return;
     }
+    let _ = opener::open(&canon_path);
 }
 
 #[tauri::command]
-fn reveal_received_file(state: State<AppState>, filename: String) {
-    let Some(safe_name) = sanitize_filename(&filename) else {
+fn reveal_received_file(state: State<AppState>, id: u64) {
+    let found = state.0.lock().unwrap().find_received_file(id);
+    let Some((_safe_name, canon_path)) = found else {
         return;
     };
-    let path = state.0.lock().unwrap().received_dir.join(safe_name);
-    if path.is_file() {
-        let _ = Command::new("explorer")
-            .arg(format!("/select,{}", path.to_string_lossy()))
-            .spawn();
-    }
+    let _ = Command::new("explorer")
+        .arg(format!("/select,{}", canon_path.to_string_lossy()))
+        .spawn();
 }
 
 #[tauri::command]
@@ -1343,11 +1466,13 @@ fn copy_text_to_clipboard(text: String) {
 
 #[tauri::command]
 fn open_url(url: String) {
-    if url.starts_with("http://") || url.starts_with("https://") {
-        let _ = Command::new("cmd")
-            .args(["/C", "start", "", &url])
-            .spawn();
+    let Ok(parsed) = Url::parse(url.trim()) else {
+        return;
+    };
+    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+        return;
     }
+    let _ = opener::open_browser(parsed.as_str());
 }
 
 #[tauri::command]
@@ -1365,13 +1490,13 @@ fn remove_received_item(state: State<AppState>, id: u64) {
 }
 
 #[tauri::command]
-fn copy_received_file_path(state: State<AppState>, filename: String) {
-    let Some(safe_name) = sanitize_filename(&filename) else {
+fn copy_received_file_path(state: State<AppState>, id: u64) {
+    let found = state.0.lock().unwrap().find_received_file(id);
+    let Some((_safe_name, canon_path)) = found else {
         return;
     };
-    let path = state.0.lock().unwrap().received_dir.join(safe_name);
     if let Ok(mut clipboard) = arboard::Clipboard::new() {
-        let _ = clipboard.set_text(path.to_string_lossy().to_string());
+        let _ = clipboard.set_text(canon_path.to_string_lossy().to_string());
     }
 }
 
@@ -1439,14 +1564,7 @@ fn snap_to_edge(app: AppHandle, state: State<AppState>) {
             let mut guard = state.0.lock().unwrap();
             guard.orb_center_x = Some(cx);
             guard.orb_center_y = Some(cy);
-            let cfg = AppConfig {
-                token: guard.token.clone(),
-                first_run_done: true,
-                muted: guard.muted,
-                orb_center_x: guard.orb_center_x,
-                orb_center_y: guard.orb_center_y,
-            };
-            let _ = save_config(&guard.config_path, &cfg);
+            guard.save_current_config();
         }
     }
 }
@@ -1460,14 +1578,7 @@ fn is_muted(state: State<AppState>) -> bool {
 fn set_muted(app: AppHandle, state: State<AppState>, muted: bool) {
     let mut guard = state.0.lock().unwrap();
     guard.muted = muted;
-    let cfg = AppConfig {
-        token: guard.token.clone(),
-        first_run_done: true,
-        muted,
-        orb_center_x: guard.orb_center_x,
-        orb_center_y: guard.orb_center_y,
-    };
-    let _ = save_config(&guard.config_path, &cfg);
+    guard.save_current_config();
     drop(guard);
     let _ = app.emit("mute-changed", muted);
 }
@@ -1486,14 +1597,22 @@ fn main() {
     let (server, bound_port) = bind_server().expect("failed to bind local HTTP server");
     let lan_ip = pick_best_lan_ip();
     let base_url = format!("http://{}:{}", lan_ip, bound_port);
+    let allowed_hosts = vec![
+        format!("{}:{}", lan_ip, bound_port),
+        format!("localhost:{}", bound_port),
+        format!("127.0.0.1:{}", bound_port),
+    ];
+    // Always regenerate a fresh 128-bit CSPRNG pairing token on every app start
+    let startup_token = generate_token();
 
     let initial_muted = cfg.muted;
     let shared = Arc::new(Mutex::new(SharedState::new(
         drops_dir,
         received_dir,
         config_path,
-        cfg.token,
+        startup_token,
         base_url,
+        allowed_hosts,
         is_first_run,
         initial_muted,
         cfg.orb_center_x,
@@ -1545,14 +1664,7 @@ fn main() {
                             let default_cy = mon_pos.y + (mon_size.height as i32) / 2;
                             guard.orb_center_x = Some(default_cx);
                             guard.orb_center_y = Some(default_cy);
-                            let cfg = AppConfig {
-                                token: guard.token.clone(),
-                                first_run_done: true,
-                                muted: guard.muted,
-                                orb_center_x: guard.orb_center_x,
-                                orb_center_y: guard.orb_center_y,
-                            };
-                            let _ = save_config(&guard.config_path, &cfg);
+                            guard.save_current_config();
                             (default_cx, default_cy)
                         }
                     };
@@ -1613,14 +1725,9 @@ fn main() {
                     "regen" => {
                         let mut guard = shared_for_tray.lock().unwrap();
                         guard.token = generate_token();
-                        let cfg = AppConfig {
-                            token: guard.token.clone(),
-                            first_run_done: true,
-                            muted: guard.muted,
-                            orb_center_x: guard.orb_center_x,
-                            orb_center_y: guard.orb_center_y,
-                        };
-                        let _ = save_config(&guard.config_path, &cfg);
+                        guard.phone_connected_emitted = false;
+                        guard.auth_failures.clear();
+                        guard.save_current_config();
                         drop(guard);
                         let _ = app.emit("tray-show-qr", ());
                     }
@@ -1628,14 +1735,7 @@ fn main() {
                         let mut guard = shared_for_tray.lock().unwrap();
                         guard.muted = !guard.muted;
                         let new_muted = guard.muted;
-                        let cfg = AppConfig {
-                            token: guard.token.clone(),
-                            first_run_done: true,
-                            muted: new_muted,
-                            orb_center_x: guard.orb_center_x,
-                            orb_center_y: guard.orb_center_y,
-                        };
-                        let _ = save_config(&guard.config_path, &cfg);
+                        guard.save_current_config();
                         drop(guard);
                         let _ = app.emit("mute-changed", new_muted);
                     }
