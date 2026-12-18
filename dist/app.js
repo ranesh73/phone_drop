@@ -468,15 +468,15 @@ listen("upload-complete", () => {
   }, 180);
 });
 
-listen("phone-connected", async () => {
+listen("phone-connected", () => {
   connDot.classList.add("active");
   if (recentPanel.classList.contains("open") && qrBody.style.display === "flex") {
     playConnectSound();
+    // Stay inside the already-open 340x430 window (no intermediate resize = no blank/jump flicker).
+    // Swap QR card -> orb -> connected pill synchronously in the same paint.
     hideAllViews();
-    await invoke("set_window_size", { width: 220, height: 96 });
     orbWrapper.style.display = "flex";
     orb.style.display = "flex";
-    void orb.offsetWidth;
     orb.classList.add("connected");
 
     setTimeout(() => {
