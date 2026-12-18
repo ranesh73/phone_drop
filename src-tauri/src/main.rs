@@ -1259,6 +1259,22 @@ fn is_muted(state: State<AppState>) -> bool {
 }
 
 #[tauri::command]
+fn set_muted(app: AppHandle, state: State<AppState>, muted: bool) {
+    let mut guard = state.0.lock().unwrap();
+    guard.muted = muted;
+    let cfg = AppConfig {
+        token: guard.token.clone(),
+        first_run_done: true,
+        muted,
+        orb_center_x: guard.orb_center_x,
+        orb_center_y: guard.orb_center_y,
+    };
+    let _ = save_config(&guard.config_path, &cfg);
+    drop(guard);
+    let _ = app.emit("mute-changed", muted);
+}
+
+#[tauri::command]
 fn quit_app(app: AppHandle) {
     app.exit(0);
 }
@@ -1310,6 +1326,7 @@ fn main() {
             get_received_thumbnail,
             snap_to_edge,
             is_muted,
+            set_muted,
             quit_app
         ])
         .setup(move |app| {
