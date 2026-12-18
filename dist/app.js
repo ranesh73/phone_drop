@@ -1,16 +1,19 @@
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 
-const DANGEROUS_EXTS = new Set([
-  "exe", "bat", "cmd", "ps1", "lnk", "scr", "msi",
-  "js", "vbs", "hta", "com", "pif", "jar", "reg",
+const OPENABLE_EXTS = new Set([
+  "png", "jpg", "jpeg", "webp", "gif", "heic", "bmp", "avif",
+  "pdf", "txt", "csv", "md", "json",
+  "mp3", "mp4", "mov", "wav",
+  "docx", "xlsx", "pptx",
 ]);
 
-function isDangerousFile(filename) {
-  const trimmed = (filename || "").replace(/[. ]+$/, "");
+function isOpenableFile(filename) {
+  if (!filename || filename.includes(":")) return false;
+  const trimmed = filename.replace(/[. ]+$/, "");
   const parts = trimmed.split(".");
   if (parts.length < 2) return false;
-  return DANGEROUS_EXTS.has(parts.pop().toLowerCase());
+  return OPENABLE_EXTS.has(parts.pop().toLowerCase());
 }
 
 const orbWrapper = document.getElementById("orbWrapper");
@@ -205,9 +208,9 @@ async function showRecent() {
 
       if (item.kind === "file") {
         name.textContent = item.filename;
-        const dangerous = isDangerousFile(item.filename);
+        const openable = isOpenableFile(item.filename);
 
-        if (!dangerous) {
+        if (openable) {
           const btnOpen = document.createElement("button");
           btnOpen.className = "mini-btn";
           btnOpen.textContent = "Open";
@@ -217,7 +220,7 @@ async function showRecent() {
 
         const btnFolder = document.createElement("button");
         btnFolder.className = "mini-btn";
-        btnFolder.textContent = dangerous ? "Show in folder" : "Folder";
+        btnFolder.textContent = openable ? "Folder" : "Show in folder";
         btnFolder.onclick = () => invoke("reveal_received_file", { id: item.id });
         actions.appendChild(btnFolder);
       } else {

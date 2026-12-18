@@ -23,8 +23,15 @@ const MAX_FILE_BYTES: u64 = 500 * 1024 * 1024; // 500 MB
 const MAX_TEXT_BYTES: usize = 100 * 1024; // 100 KB
 const AUTH_MAX_FAILURES: u32 = 5;
 const AUTH_WINDOW: Duration = Duration::from_secs(60);
-const DANGEROUS_EXTENSIONS: &[&str] = &[
-    "exe", "bat", "cmd", "ps1", "lnk", "scr", "msi", "js", "vbs", "hta", "com", "pif", "jar", "reg",
+const OPENABLE_EXTENSIONS: &[&str] = &[
+    // Images (svg intentionally excluded)
+    "png", "jpg", "jpeg", "webp", "gif", "heic", "bmp", "avif",
+    // Documents & text (html, htm, macro-enabled Office, and zip intentionally excluded)
+    "pdf", "txt", "csv", "md", "json",
+    // Audio & video
+    "mp3", "mp4", "mov", "wav",
+    // Non-macro Office Open XML
+    "docx", "xlsx", "pptx",
 ];
 
 #[derive(Clone, Serialize)]
@@ -63,7 +70,7 @@ struct SharedState {
     config_path: PathBuf,
     token: String,
     base_url: String,
-    allowed_hosts: Vec<String>,
+    bound_port: u16,
     auth_failures: HashMap<IpAddr, (u32, Instant)>,
     is_first_run: bool,
     phone_connected_emitted: bool,
@@ -80,7 +87,7 @@ impl SharedState {
         config_path: PathBuf,
         token: String,
         base_url: String,
-        allowed_hosts: Vec<String>,
+        bound_port: u16,
         is_first_run: bool,
         muted: bool,
         orb_center_x: Option<i32>,
@@ -95,7 +102,7 @@ impl SharedState {
             config_path,
             token,
             base_url,
-            allowed_hosts,
+            bound_port,
             auth_failures: HashMap::new(),
             is_first_run,
             phone_connected_emitted: false,
@@ -238,13 +245,16 @@ fn generate_token() -> String {
     bytes.iter().map(|b| format!("{:02x}", b)).collect()
 }
 
-fn is_dangerous_extension(filename: &str) -> bool {
+fn is_openable_extension(filename: &str) -> bool {
+    if filename.contains(':') {
+        return false;
+    }
     let trimmed = filename.trim_end_matches(|c| c == '.' || c == ' ');
     let ext = Path::new(trimmed)
         .extension()
         .and_then(|e| e.to_str())
         .map(|s| s.to_ascii_lowercase());
-    matches!(ext.as_deref(), Some(e) if DANGEROUS_EXTENSIONS.contains(&e))
+    matches!(ext.as_deref(), Some(e) if OPENABLE_EXTENSIONS.contains(&e))
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
@@ -330,9 +340,18 @@ fn is_reserved_windows_name(name: &str) -> bool {
 }
 
 fn sanitize_filename(raw: &str) -> Option<String> {
+    if raw.contains(':') || raw.contains('\0') {
+        return None;
+    }
     let base = Path::new(raw).file_name()?.to_str()?;
     let trimmed = base.trim_end_matches(|c| c == '.' || c == ' ');
-    if trimmed.is_empty() || trimmed == "." || trimmed == ".." || is_reserved_windows_name(trimmed)
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.contains(':')
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || is_reserved_windows_name(trimmed)
     {
         return None;
     }
@@ -410,14 +429,29 @@ fn extract_token(request: &Request, url: &str, allow_query: bool) -> Option<Stri
     None
 }
 
-fn is_valid_host(request: &Request, allowed_hosts: &[String]) -> bool {
+fn is_valid_host(request: &Request, bound_port: u16) -> bool {
     let Some(host) = extract_header(request, "Host") else {
         return false;
     };
     let host_lower = host.to_ascii_lowercase();
-    allowed_hosts
-        .iter()
-        .any(|allowed| allowed.eq_ignore_ascii_case(&host_lower))
+    if host_lower == format!("localhost:{}", bound_port)
+        || host_lower == format!("127.0.0.1:{}", bound_port)
+        || host_lower == format!("[::1]:{}", bound_port)
+    {
+        return true;
+    }
+    if let Ok(ifaces) = local_ip_address::list_afinet_netifas() {
+        for (_name, ip) in ifaces {
+            let expected = match ip {
+                IpAddr::V4(v4) => format!("{}:{}", v4, bound_port),
+                IpAddr::V6(v6) => format!("[{}]:{}", v6, bound_port),
+            };
+            if host_lower.eq_ignore_ascii_case(&expected) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn client_ip(request: &Request) -> IpAddr {
@@ -537,12 +571,9 @@ fn handle_http_request(mut request: Request, state: Arc<Mutex<SharedState>>, app
             let method = request.method().clone();
             let remote_ip = client_ip(&request);
 
-            // Validate Host header against LAN IP / localhost / 127.0.0.1 to prevent DNS rebinding
-            let host_ok = {
-                let guard = state.lock().unwrap();
-                is_valid_host(&request, &guard.allowed_hosts)
-            };
-            if !host_ok {
+            // Validate Host header against all current local interface IPs, localhost, and 127.0.0.1
+            let bound_port = state.lock().unwrap().bound_port;
+            if !is_valid_host(&request, bound_port) {
                 let _ = request.respond(
                     Response::from_string("Forbidden: invalid Host header")
                         .with_status_code(StatusCode(403)),
@@ -1117,6 +1148,14 @@ fn build_mobile_html() -> &'static str {
 
   let lastJson = "";
   let sentTimer = null;
+  let pollTimer = null;
+
+  function stopPolling() {
+    if (pollTimer !== null) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  }
 
   function formatBytes(bytes) {
     if (bytes < 1024) return bytes + " B";
@@ -1153,8 +1192,11 @@ fn build_mobile_html() -> &'static str {
         headers: authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ text })
       });
-      if (res.status === 401) {
-        showBanner("Session expired — please re-scan the QR code.");
+      if (res.status === 401 || res.status === 429) {
+        stopPolling();
+        showBanner(res.status === 429
+          ? "Too many attempts — please wait 60s and re-scan the QR code."
+          : "Session expired — please re-scan the QR code.");
         return;
       }
       if (res.ok) {
@@ -1215,6 +1257,7 @@ fn build_mobile_html() -> &'static str {
       btn.classList.remove("uploading");
       fill.style.width = "0%";
       label.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#30D158" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg><span>Photos or Files</span>';
+      if (err === "401") stopPolling();
       showBanner(err === "401"
         ? "Session expired — please re-scan the QR code."
         : "Can't reach PC — please re-scan the QR code.");
@@ -1239,7 +1282,14 @@ fn build_mobile_html() -> &'static str {
 
   async function clearAll() {
     try {
-      await fetch("/api/clear", { method: "POST", headers: authHeaders() });
+      const res = await fetch("/api/clear", { method: "POST", headers: authHeaders() });
+      if (res.status === 401 || res.status === 429) {
+        stopPolling();
+        showBanner(res.status === 429
+          ? "Too many attempts — please wait 60s and re-scan the QR code."
+          : "Session expired — please re-scan the QR code.");
+        return;
+      }
       fetchItems();
     } catch {
       showBanner("Can't reach PC — please re-scan the QR code.");
@@ -1256,8 +1306,11 @@ fn build_mobile_html() -> &'static str {
   async function fetchItems() {
     try {
       const res = await fetch("/api/items", { headers: authHeaders() });
-      if (res.status === 401) {
-        showBanner("Session expired — please re-scan the QR code.");
+      if (res.status === 401 || res.status === 429) {
+        stopPolling();
+        showBanner(res.status === 429
+          ? "Too many attempts — please wait 60s and re-scan the QR code."
+          : "Session expired — please re-scan the QR code.");
         return;
       }
       hideBanner();
@@ -1315,7 +1368,7 @@ fn build_mobile_html() -> &'static str {
     }
   }
   fetchItems();
-  setInterval(fetchItems, 1500);
+  pollTimer = setInterval(fetchItems, 1500);
 </script>
 </body>
 </html>"##
@@ -1435,8 +1488,8 @@ fn open_received_file(state: State<AppState>, id: u64) {
     let Some((safe_name, canon_path)) = found else {
         return;
     };
-    // Never launch dangerous/executable extensions
-    if is_dangerous_extension(&safe_name) {
+    // Strictly allowlist safe file extensions for launching
+    if !is_openable_extension(&safe_name) {
         return;
     }
     let _ = opener::open(&canon_path);
@@ -1597,11 +1650,6 @@ fn main() {
     let (server, bound_port) = bind_server().expect("failed to bind local HTTP server");
     let lan_ip = pick_best_lan_ip();
     let base_url = format!("http://{}:{}", lan_ip, bound_port);
-    let allowed_hosts = vec![
-        format!("{}:{}", lan_ip, bound_port),
-        format!("localhost:{}", bound_port),
-        format!("127.0.0.1:{}", bound_port),
-    ];
     // Always regenerate a fresh 128-bit CSPRNG pairing token on every app start
     let startup_token = generate_token();
 
@@ -1612,7 +1660,7 @@ fn main() {
         config_path,
         startup_token,
         base_url,
-        allowed_hosts,
+        bound_port,
         is_first_run,
         initial_muted,
         cfg.orb_center_x,
