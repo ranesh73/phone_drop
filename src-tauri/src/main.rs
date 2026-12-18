@@ -340,26 +340,23 @@ fn is_reserved_windows_name(name: &str) -> bool {
 }
 
 fn sanitize_filename(raw: &str) -> Option<String> {
-    if raw.is_empty()
-        || raw.contains(':')
-        || raw.contains('\0')
-        || raw.contains('/')
-        || raw.contains('\\')
-        || raw.ends_with('.')
-        || raw.ends_with(' ')
+    if raw.is_empty() || raw.contains('\0') || raw.contains('/') || raw.contains('\\') {
+        return None;
+    }
+    let cleaned = raw.replace(':', "_");
+    let trimmed = cleaned.trim_end_matches(|c| c == '.' || c == ' ');
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || is_reserved_windows_name(trimmed)
     {
         return None;
     }
-    let base = Path::new(raw).file_name()?.to_str()?;
-    if base != raw
-        || base.is_empty()
-        || base == "."
-        || base == ".."
-        || is_reserved_windows_name(base)
-    {
+    let base = Path::new(trimmed).file_name()?.to_str()?;
+    if base != trimmed {
         return None;
     }
-    Some(base.to_string())
+    Some(trimmed.to_string())
 }
 
 fn content_type_for_extension(filename: &str) -> &'static str {
@@ -1892,19 +1889,23 @@ mod tests {
 
     #[test]
     fn sanitize_filename_rejects_bad_inputs() {
-        assert_eq!(sanitize_filename("a:b.txt"), None);
-        assert_eq!(sanitize_filename("x.exe."), None);
-        assert_eq!(sanitize_filename("x.exe "), None);
         assert_eq!(sanitize_filename("..\\..\\evil.txt"), None);
         assert_eq!(sanitize_filename("../../evil.txt"), None);
+        assert_eq!(sanitize_filename("a/b.txt"), None);
+        assert_eq!(sanitize_filename("a\0b.txt"), None);
         assert_eq!(sanitize_filename("CON.txt"), None);
         assert_eq!(sanitize_filename("nul"), None);
         assert_eq!(sanitize_filename(""), None);
+        assert_eq!(sanitize_filename("."), None);
         assert_eq!(sanitize_filename(".."), None);
+        assert_eq!(sanitize_filename("... "), None);
     }
 
     #[test]
-    fn sanitize_filename_accepts_valid_inputs() {
+    fn sanitize_filename_normalizes_and_accepts_valid_inputs() {
+        assert_eq!(sanitize_filename("a:b.txt"), Some("a_b.txt".into()));
+        assert_eq!(sanitize_filename("x.exe."), Some("x.exe".into()));
+        assert_eq!(sanitize_filename("x.exe "), Some("x.exe".into()));
         assert_eq!(sanitize_filename("photo.jpg"), Some("photo.jpg".into()));
         assert_eq!(
             sanitize_filename("Trip itinerary.pdf"),
