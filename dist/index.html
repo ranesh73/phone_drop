@@ -60,6 +60,7 @@
     height: 52px;
     border-radius: 9999px;
     overflow: hidden;
+    clip-path: inset(0 round 9999px);
     white-space: nowrap;
     background: rgba(28, 28, 30, 0.62);
     backdrop-filter: blur(40px) saturate(180%);
@@ -68,7 +69,7 @@
     box-shadow:
       inset 0 1px 0 rgba(255, 255, 255, 0.24),
       inset 0 -0.5px 0 rgba(255, 255, 255, 0.06),
-      0 24px 48px rgba(0, 0, 0, 0.42);
+      0 12px 28px rgba(0, 0, 0, 0.36);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -115,19 +116,17 @@
   }
 
   .upload-label {
-    position: absolute;
-    inset: 0;
+    position: relative;
+    z-index: 1;
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 0 16px;
     color: #FFFFFF;
-    font-size: 12.5px;
-    font-weight: 500;
-    letter-spacing: -0.015em;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
     opacity: 0;
     transform: scale(0.86);
     pointer-events: none;
@@ -141,13 +140,14 @@
 
   .upload-bar {
     position: absolute;
-    left: 0;
-    bottom: 0;
-    height: 2px;
-    width: 0%;
+    inset: 0;
+    width: 100%;
+    transform-origin: left center;
     background: #30D158;
+    transform: scaleX(0);
     opacity: 0;
-    transition: width 0.12s linear, opacity 0.15s ease;
+    transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.15s ease;
+    z-index: 0;
     pointer-events: none;
   }
 
@@ -185,7 +185,7 @@
     border-radius: 999px;
     background: #30D158;
     border: 1.5px solid #30D158;
-    box-shadow: 0 8px 28px rgba(48, 209, 88, 0.45);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
     transition:
       width 0.52s cubic-bezier(0.22, 1.28, 0.36, 1),
       background-color 0.35s ease,
@@ -249,9 +249,7 @@
     background: #30D158;
     border-color: #30D158;
     transform: scale(1.06);
-    box-shadow:
-      0 0 26px rgba(48, 209, 88, 0.62),
-      0 8px 24px rgba(0, 0, 0, 0.35);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
   }
 
   /* Outward green ripple ring */
@@ -375,7 +373,7 @@
     box-shadow:
       inset 0 1px 0 rgba(255, 255, 255, 0.24),
       inset 0 -0.5px 0 rgba(255, 255, 255, 0.06),
-      0 24px 48px rgba(0, 0, 0, 0.42);
+      0 12px 28px rgba(0, 0, 0, 0.36);
   }
 
   .menu.open {
@@ -638,7 +636,7 @@
     box-shadow:
       inset 0 1px 0 rgba(255, 255, 255, 0.24),
       inset 0 -0.5px 0 rgba(255, 255, 255, 0.06),
-      0 24px 48px rgba(0, 0, 0, 0.42);
+      0 12px 28px rgba(0, 0, 0, 0.36);
     border-radius: 20px;
     color: #FFFFFF;
     gap: 8px;
@@ -998,7 +996,7 @@
     recentBody.style.display = "none";
     qrBody.style.display = "flex";
     segIndicator.style.transform = "translateX(70px)";
-    await invoke("set_window_size", { width: 308, height: 372 });
+    await invoke("set_window_size", { width: 340, height: 404 });
     recentPanel.style.display = "flex";
     recentPanel.classList.add("open");
   }
@@ -1127,7 +1125,7 @@
       }
     }
 
-    await invoke("set_window_size", { width: 308, height: 360 });
+    await invoke("set_window_size", { width: 340, height: 392 });
     recentPanel.style.display = "flex";
     recentPanel.classList.add("open");
   }
@@ -1308,20 +1306,19 @@
   });
 
   listen("upload-progress", async (e) => {
-    const { filename, percent } = e.payload;
+    const { percent } = e.payload;
     if (orb.style.display === "none") return;
     if (!orb.classList.contains("uploading")) {
       await invoke("set_window_size", { width: 260, height: 96 });
       orb.classList.add("uploading");
     }
-    const shortName = filename.length > 16 ? filename.slice(0, 14) + "…" : filename;
-    uploadLabel.textContent = `${shortName} · ${percent}%`;
-    uploadBar.style.width = `${percent}%`;
+    uploadLabel.textContent = `Uploading · ${percent}%`;
+    uploadBar.style.transform = `scaleX(${Math.max(0, Math.min(1, percent / 100))})`;
   });
 
   listen("upload-complete", () => {
     orb.classList.remove("uploading");
-    uploadBar.style.width = "0%";
+    uploadBar.style.transform = "scaleX(0)";
     invoke("set_window_size", { width: 84, height: 84 });
   });
 
