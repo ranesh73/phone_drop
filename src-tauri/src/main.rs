@@ -891,7 +891,7 @@ fn build_mobile_html() -> &'static str {
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<title>Phone Drop</title>
+<title>Easy Drop</title>
 <style>
   :root {
     --bg: #000000;
@@ -1144,7 +1144,7 @@ fn build_mobile_html() -> &'static str {
 </head>
 <body>
   <header>
-    <h1>Phone Drop</h1>
+    <h1>Easy Drop</h1>
     <div class="status-dot"></div>
   </header>
 
@@ -1832,7 +1832,7 @@ fn main() {
 
             let mut tray = TrayIconBuilder::new()
                 .menu(&tray_menu)
-                .tooltip("Phone Drop")
+                .tooltip("Easy Drop")
                 .on_menu_event(move |app, event| match event.id().as_ref() {
                     "toggle" => {
                         if let Some(win) = app.get_webview_window("main") {
