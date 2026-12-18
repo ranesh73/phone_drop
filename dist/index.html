@@ -634,6 +634,38 @@
     display: flex;
   }
 
+  .sound-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    width: 100%;
+    margin-top: 2px;
+  }
+
+  .sound-pill {
+    flex: 1;
+    background: rgba(255, 255, 255, 0.08);
+    border: 0.5px solid rgba(255, 255, 255, 0.1);
+    color: rgba(255, 255, 255, 0.72);
+    font-size: 10.5px;
+    font-weight: 500;
+    padding: 5px 4px;
+    border-radius: 8px;
+    cursor: pointer;
+    text-align: center;
+    transition: background 0.18s ease, color 0.18s ease, transform 0.15s ease;
+  }
+
+  .sound-pill.active {
+    background: rgba(255, 255, 255, 0.22);
+    color: #FFFFFF;
+    border-color: rgba(255, 255, 255, 0.24);
+  }
+
+  .sound-pill:active {
+    transform: scale(0.96);
+  }
+
   .qr-close:hover {
     background: rgba(255, 255, 255, 0.22);
   }
@@ -890,6 +922,12 @@
       </div>
       <div id="qrBody" class="tab-body" style="display:none;flex-direction:column;align-items:center;gap:10px;padding:4px 0 8px 0;">
         <div class="qr-box" id="qrBox"></div>
+        <div class="sound-row" id="soundRow">
+          <button class="sound-pill" data-preset="airdrop">AirDrop</button>
+          <button class="sound-pill" data-preset="water">Water</button>
+          <button class="sound-pill" data-preset="marimba">Marimba</button>
+          <button class="sound-pill" data-preset="tick">Tick</button>
+        </div>
         <div style="font-size:10px;color:rgba(255,255,255,0.48);text-align:center;line-height:1.3;">Can't connect? Check Windows Firewall and allow Private/Public networks.</div>
         <button class="footer-btn" id="btnRegenToken" style="width:100%;margin-top:2px;">Regenerate Token</button>
       </div>
@@ -936,7 +974,25 @@
   invoke("is_muted").then((m) => { isMuted = m; });
   listen("mute-changed", (e) => { isMuted = !!e.payload; });
 
-  function playTone(startFreq, endFreq, duration, delay = 0, gainVal = 0.08) {
+  let currentPreset = localStorage.getItem("phone_drop_sound_preset") || "airdrop";
+
+  function updateSoundPills() {
+    document.querySelectorAll(".sound-pill").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.preset === currentPreset);
+    });
+  }
+  updateSoundPills();
+
+  document.querySelectorAll(".sound-pill").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      currentPreset = btn.dataset.preset;
+      localStorage.setItem("phone_drop_sound_preset", currentPreset);
+      updateSoundPills();
+      playConnectSound();
+    });
+  });
+
+  function playTone(startFreq, endFreq, duration, delay = 0, gainVal = 0.08, useLowpass = false) {
     if (isMuted) return;
     try {
       if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -951,20 +1007,68 @@
       gain.gain.setValueAtTime(0.0001, now);
       gain.gain.exponentialRampToValueAtTime(gainVal, now + 0.015);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
-      osc.connect(gain);
+
+      if (useLowpass) {
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = "lowpass";
+        filter.frequency.setValueAtTime(1600, now);
+        osc.connect(filter);
+        filter.connect(gain);
+      } else {
+        osc.connect(gain);
+      }
       gain.connect(audioCtx.destination);
       osc.start(now);
       osc.stop(now + duration + 0.02);
     } catch {}
   }
 
+  const soundPresets = {
+    airdrop: {
+      connected: () => {
+        playTone(587.33, 587.33, 0.14, 0, 0.075);
+        playTone(880, 880, 0.24, 0.08, 0.075);
+      },
+      drop: () => {
+        playTone(587.33, 880, 0.18, 0, 0.07);
+      },
+    },
+    water: {
+      connected: () => {
+        playTone(420, 920, 0.14, 0, 0.08, true);
+      },
+      drop: () => {
+        playTone(420, 920, 0.14, 0, 0.075, true);
+      },
+    },
+    marimba: {
+      connected: () => {
+        playTone(523.25, 523.25, 0.22, 0, 0.075);
+        playTone(1046.5, 1046.5, 0.18, 0, 0.025);
+        playTone(659.25, 659.25, 0.22, 0.09, 0.075);
+        playTone(1318.5, 1318.5, 0.18, 0.09, 0.025);
+      },
+      drop: () => {
+        playTone(523.25, 659.25, 0.2, 0, 0.075);
+        playTone(1046.5, 1318.5, 0.16, 0, 0.025);
+      },
+    },
+    tick: {
+      connected: () => {
+        playTone(1100, 1100, 0.07, 0, 0.05);
+      },
+      drop: () => {
+        playTone(1100, 1100, 0.07, 0, 0.05);
+      },
+    },
+  };
+
   function playConnectSound() {
-    playTone(523.25, 523.25, 0.12, 0, 0.08);
-    playTone(659.25, 659.25, 0.18, 0.08, 0.08);
+    (soundPresets[currentPreset] || soundPresets.airdrop).connected();
   }
 
   function playDropSound() {
-    playTone(700, 980, 0.12, 0, 0.07);
+    (soundPresets[currentPreset] || soundPresets.airdrop).drop();
   }
 
   function triggerSuccess() {
