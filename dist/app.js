@@ -476,18 +476,18 @@ listen("phone-connected", () => {
     orbWrapper.style.display = "flex";
     orb.style.display = "flex";
     orb.classList.remove("connected");
-    // Wait one paint so the 52x52 circle renders before expanding smoothly into the pill
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        orb.classList.add("connected");
-      });
-    });
 
+    // Let the 52x52 circle render visibly first, then smoothly spring-expand to 168x52
     setTimeout(() => {
-      orb.classList.remove("connected");
+      orb.classList.add("connected");
+
       setTimeout(() => {
-        invoke("set_window_size", { width: 84, height: 84 });
-      }, 550);
-    }, 2600);
+        orb.classList.remove("connected");
+        // Wait until the full 0.58s collapse animation finishes before shrinking the window
+        setTimeout(() => {
+          invoke("set_window_size", { width: 84, height: 84 });
+        }, 700);
+      }, 2600);
+    }, 60);
   }
 });
