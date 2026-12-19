@@ -49,6 +49,7 @@ For example: `src-tauri/target/release/bundle/nsis/Easydrop_0.1.0_x64-setup.exe`
 
 - **Windows Firewall**: On first launch, Windows Firewall will prompt for network access—allow **Private networks** so your phone can reach the laptop over local Wi-Fi.
 - **Unsigned Installer**: The NSIS installer is not code-signed, so Windows SmartScreen will display a warning on first run. Choose **More info → Run anyway** if you trust the build.
+- **Troubleshooting**: If the app exits immediately on launch, check `easydrop.log` in `%LOCALAPPDATA%\com.easydrop.app\` (for example when no port can be bound).
 - **Data Locations**:
   - Config: `%APPDATA%\com.easydrop.app\easydrop_config.json`
   - Outgoing dropped files: `%LOCALAPPDATA%\com.easydrop.app\dropped_files`

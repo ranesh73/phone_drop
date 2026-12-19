@@ -121,6 +121,29 @@ fn main() {
                 }
             };
 
+            // Clean up leftover .part files and zero-byte placeholders from prior interrupted runs.
+            if let Ok(entries) = fs::read_dir(&received_dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_file()
+                        && path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .is_some_and(|n| n.ends_with(".part"))
+                    {
+                        let _ = fs::remove_file(path);
+                    }
+                }
+            }
+            if let Ok(entries) = fs::read_dir(&drops_dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_file() && fs::metadata(&path).is_ok_and(|m| m.len() == 0) {
+                        let _ = fs::remove_file(path);
+                    }
+                }
+            }
+
             let (cfg, is_first_run) = load_or_create_config(&config_path);
 
             let Some((server, bound_port)) = bind_server() else {
@@ -222,6 +245,7 @@ fn main() {
 
             let mut tray = TrayIconBuilder::new()
                 .menu(&tray_menu)
+                .show_menu_on_left_click(false)
                 .tooltip("Easydrop")
                 .on_tray_icon_event(|tray, event| {
                     if let TrayIconEvent::Click {
@@ -295,29 +319,37 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
-                let state = window.state::<AppState>();
-                let mut added_any = false;
-                let drops_dir = lock_state(&state.0).drops_dir.clone();
-                for src_path in paths {
-                    if src_path.is_file() {
-                        let orig_name = src_path
-                            .file_name()
-                            .and_then(|n| n.to_str())
-                            .unwrap_or("file");
-                        if let Some((dest_name, dest_path, _)) =
-                            create_unique_file(&drops_dir, orig_name)
-                        {
-                            if fs::copy(src_path, &dest_path).is_ok() {
-                                let size = fs::metadata(&dest_path).map(|m| m.len()).unwrap_or(0);
-                                lock_state(&state.0).add_file(dest_name, size);
-                                added_any = true;
+                let app_handle = window.app_handle().clone();
+                let shared = Arc::clone(&window.state::<AppState>().0);
+                let paths = paths.clone();
+                std::thread::spawn(move || {
+                    let mut added_any = false;
+                    let drops_dir = lock_state(&shared).drops_dir.clone();
+                    for src_path in paths {
+                        if src_path.is_file() {
+                            let orig_name = src_path
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("file");
+                            if let Some((dest_name, dest_path, dest_file)) =
+                                create_unique_file(&drops_dir, orig_name)
+                            {
+                                drop(dest_file);
+                                if fs::copy(&src_path, &dest_path).is_ok() {
+                                    let size =
+                                        fs::metadata(&dest_path).map(|m| m.len()).unwrap_or(0);
+                                    lock_state(&shared).add_file(dest_name, size);
+                                    added_any = true;
+                                } else {
+                                    let _ = fs::remove_file(&dest_path);
+                                }
                             }
                         }
                     }
-                }
-                if added_any {
-                    let _ = window.app_handle().emit("drop-sent", "file");
-                }
+                    if added_any {
+                        let _ = app_handle.emit("drop-sent", "file");
+                    }
+                });
             }
         })
         .run(tauri::generate_context!());
