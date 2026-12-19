@@ -1,14 +1,15 @@
 use crate::state::{
-    SharedState, UploadProgress, AUTH_MAX_FAILURES, AUTH_WINDOW, BASE_PORT, MAX_FILE_BYTES,
-    MAX_TEXT_BYTES,
+    lock_state, SharedState, UploadProgress, AUTH_MAX_FAILURES, AUTH_WINDOW, BASE_PORT,
+    MAX_FILE_BYTES, MAX_TEXT_BYTES,
 };
 use crate::utils::{
     constant_time_eq, content_type_for_extension, create_unique_file, extract_query_param,
-    is_inline_image, now_secs, sanitize_filename,
+    is_inline_image, now_secs, sanitize_filename, truncate_utf8,
 };
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Instant;
@@ -72,7 +73,7 @@ fn client_ip(request: &Request) -> IpAddr {
 }
 
 fn is_rate_limited(state: &Mutex<SharedState>, ip: IpAddr) -> bool {
-    let mut guard = state.lock().unwrap();
+    let mut guard = lock_state(state);
     if let Some((count, window_start)) = guard.auth_failures.get(&ip).copied() {
         if window_start.elapsed() >= AUTH_WINDOW {
             guard.auth_failures.remove(&ip);
@@ -86,7 +87,7 @@ fn is_rate_limited(state: &Mutex<SharedState>, ip: IpAddr) -> bool {
 }
 
 fn record_auth_failure(state: &Mutex<SharedState>, ip: IpAddr) {
-    let mut guard = state.lock().unwrap();
+    let mut guard = lock_state(state);
     let now = Instant::now();
     let entry = guard.auth_failures.entry(ip).or_insert((0, now));
     if now.duration_since(entry.1) >= AUTH_WINDOW {
@@ -97,7 +98,7 @@ fn record_auth_failure(state: &Mutex<SharedState>, ip: IpAddr) {
 }
 
 fn clear_auth_failure(state: &Mutex<SharedState>, ip: IpAddr) {
-    state.lock().unwrap().auth_failures.remove(&ip);
+    lock_state(state).auth_failures.remove(&ip);
 }
 
 pub fn bind_server() -> Option<(Server, u16)> {
@@ -136,7 +137,7 @@ fn handle_http_request(mut request: Request, state: Arc<Mutex<SharedState>>, app
     let remote_ip = client_ip(&request);
 
     // Validate Host header against all current local interface IPs, localhost, and 127.0.0.1
-    let bound_port = state.lock().unwrap().bound_port;
+    let bound_port = lock_state(&state).bound_port;
     if !is_valid_host(&request, bound_port) {
         let _ = request.respond(
             Response::from_string("Forbidden: invalid Host header")
@@ -161,7 +162,7 @@ fn handle_http_request(mut request: Request, state: Arc<Mutex<SharedState>>, app
     let allow_query_token =
         method == Method::Get && (path_only == "/" || path_only.starts_with("/file/"));
 
-    let expected_token = state.lock().unwrap().token.clone();
+    let expected_token = lock_state(&state).token.clone();
     let provided_token = extract_token(&request, &url, allow_query_token);
     let authorized = provided_token
         .as_deref()
@@ -181,20 +182,19 @@ fn handle_http_request(mut request: Request, state: Arc<Mutex<SharedState>>, app
     match (method, path_only) {
         (Method::Get, "/") => {
             {
-                let mut guard = state.lock().unwrap();
+                let mut guard = lock_state(&state);
                 if !guard.phone_connected_emitted {
                     guard.phone_connected_emitted = true;
                     let _ = app.emit("phone-connected", ());
                 }
             }
             let html = build_mobile_html();
-            let header =
-                Header::from_bytes("Content-Type", "text/html; charset=utf-8").unwrap();
+            let header = Header::from_bytes("Content-Type", "text/html; charset=utf-8").unwrap();
             let _ = request.respond(Response::from_string(html).with_header(header));
         }
         (Method::Get, "/api/items") => {
             let json = {
-                let guard = state.lock().unwrap();
+                let guard = lock_state(&state);
                 serde_json::to_string(&guard.items).unwrap_or_else(|_| "[]".to_string())
             };
             let header =
@@ -203,7 +203,7 @@ fn handle_http_request(mut request: Request, state: Arc<Mutex<SharedState>>, app
         }
         (Method::Post, "/api/clear") => {
             {
-                let mut guard = state.lock().unwrap();
+                let mut guard = lock_state(&state);
                 guard.clear_all();
             }
             let header =
@@ -226,15 +226,13 @@ fn handle_http_request(mut request: Request, state: Arc<Mutex<SharedState>>, app
                 body
             };
 
-            if text.len() > MAX_TEXT_BYTES {
-                text.truncate(MAX_TEXT_BYTES);
-            }
+            truncate_utf8(&mut text, MAX_TEXT_BYTES);
 
             if !text.trim().is_empty() {
                 if let Ok(mut clipboard) = arboard::Clipboard::new() {
                     let _ = clipboard.set_text(text.clone());
                 }
-                state.lock().unwrap().add_received_text(text);
+                lock_state(&state).add_received_text(text);
                 let _ = app.emit("drop-received", "text");
             }
 
@@ -264,12 +262,25 @@ fn handle_http_request(mut request: Request, state: Arc<Mutex<SharedState>>, app
                 .or(header_name)
                 .unwrap_or_else(|| format!("upload_{}.bin", now_secs()));
 
-            let received_dir = state.lock().unwrap().received_dir.clone();
-            let Some((dest_name, dest_path, mut file)) =
+            let received_dir = lock_state(&state).received_dir.clone();
+            let Some((dest_name, dest_path, reserved_file)) =
                 create_unique_file(&received_dir, &raw_name)
             else {
                 let _ = request.respond(
                     Response::from_string("Invalid filename").with_status_code(StatusCode(400)),
+                );
+                return;
+            };
+            // Drop placeholder handle so we can atomically rename .part over it on Windows.
+            drop(reserved_file);
+
+            let mut part_os = dest_path.as_os_str().to_os_string();
+            part_os.push(".part");
+            let part_path = PathBuf::from(part_os);
+            let Ok(mut file) = File::create(&part_path) else {
+                let _ = fs::remove_file(&dest_path);
+                let _ = request.respond(
+                    Response::from_string("Upload failed").with_status_code(StatusCode(500)),
                 );
                 return;
             };
@@ -316,8 +327,10 @@ fn handle_http_request(mut request: Request, state: Arc<Mutex<SharedState>>, app
                 }
             }
 
+            drop(file);
+
             if too_large {
-                drop(file);
+                let _ = fs::remove_file(&part_path);
                 let _ = fs::remove_file(&dest_path);
                 let _ = request.respond(
                     Response::from_string("File exceeds 500 MB limit")
@@ -327,7 +340,7 @@ fn handle_http_request(mut request: Request, state: Arc<Mutex<SharedState>>, app
             }
 
             if io_err {
-                drop(file);
+                let _ = fs::remove_file(&part_path);
                 let _ = fs::remove_file(&dest_path);
                 let _ = request.respond(
                     Response::from_string("Upload failed").with_status_code(StatusCode(500)),
@@ -335,10 +348,28 @@ fn handle_http_request(mut request: Request, state: Arc<Mutex<SharedState>>, app
                 return;
             }
 
-            state
-                .lock()
-                .unwrap()
-                .add_received_file(dest_name.clone(), total);
+            if let Some(expected_len) = content_length {
+                if total != expected_len {
+                    let _ = fs::remove_file(&part_path);
+                    let _ = fs::remove_file(&dest_path);
+                    let _ = request.respond(
+                        Response::from_string("Incomplete upload: Content-Length mismatch")
+                            .with_status_code(StatusCode(400)),
+                    );
+                    return;
+                }
+            }
+
+            if fs::rename(&part_path, &dest_path).is_err() {
+                let _ = fs::remove_file(&part_path);
+                let _ = fs::remove_file(&dest_path);
+                let _ = request.respond(
+                    Response::from_string("Upload failed").with_status_code(StatusCode(500)),
+                );
+                return;
+            }
+
+            lock_state(&state).add_received_file(dest_name.clone(), total);
             let _ = app.emit("upload-complete", dest_name);
             let _ = app.emit("drop-received", "file");
             let header =
@@ -352,29 +383,25 @@ fn handle_http_request(mut request: Request, state: Arc<Mutex<SharedState>>, app
                 .unwrap_or_else(|_| encoded.to_string());
 
             let Some(safe_name) = sanitize_filename(&decoded) else {
-                let _ = request.respond(
-                    Response::from_string("Not Found").with_status_code(StatusCode(404)),
-                );
+                let _ = request
+                    .respond(Response::from_string("Not Found").with_status_code(StatusCode(404)));
                 return;
             };
 
-            let file_path = state.lock().unwrap().drops_dir.join(&safe_name);
+            let file_path = lock_state(&state).drops_dir.join(&safe_name);
             if file_path.is_file() {
                 if let Ok(file) = File::open(&file_path) {
                     let want_inline = extract_query_param(&url, "inline").as_deref() == Some("1")
                         && is_inline_image(&safe_name);
                     let disp_kind = if want_inline { "inline" } else { "attachment" };
-                    let disp = format!(
-                        "{}; filename=\"{}\"",
-                        disp_kind,
-                        safe_name.replace('"', "_")
-                    );
+                    let disp = build_content_disposition(disp_kind, &safe_name);
+                    let disp_header = Header::from_bytes("Content-Disposition", disp.as_bytes())
+                        .or_else(|_| Header::from_bytes("Content-Disposition", b"attachment"))
+                        .expect("static attachment header is valid");
                     let ctype = content_type_for_extension(&safe_name);
                     let mut resp = Response::from_file(file)
                         .with_header(Header::from_bytes("Content-Type", ctype).unwrap())
-                        .with_header(
-                            Header::from_bytes("Content-Disposition", disp.as_bytes()).unwrap(),
-                        )
+                        .with_header(disp_header)
                         .with_header(
                             Header::from_bytes("X-Content-Type-Options", "nosniff").unwrap(),
                         );
@@ -387,17 +414,33 @@ fn handle_http_request(mut request: Request, state: Arc<Mutex<SharedState>>, app
                     return;
                 }
             }
-            let _ = request.respond(
-                Response::from_string("Not Found").with_status_code(StatusCode(404)),
-            );
+            let _ = request
+                .respond(Response::from_string("Not Found").with_status_code(StatusCode(404)));
         }
         _ => {
-            let _ = request.respond(
-                Response::from_string("Not Found").with_status_code(StatusCode(404)),
-            );
+            let _ = request
+                .respond(Response::from_string("Not Found").with_status_code(StatusCode(404)));
         }
     }
 }
+pub fn build_content_disposition(disp_kind: &str, filename: &str) -> String {
+    let ascii_fallback: String = filename
+        .chars()
+        .map(|c| {
+            if c.is_ascii() && c != '"' && c != '\r' && c != '\n' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let encoded = urlencoding::encode(filename);
+    format!(
+        "{}; filename=\"{}\"; filename*=UTF-8''{}",
+        disp_kind, ascii_fallback, encoded
+    )
+}
+
 fn build_mobile_html() -> &'static str {
     r##"<!DOCTYPE html>
 <html lang="en">
@@ -942,3 +985,20 @@ fn build_mobile_html() -> &'static str {
 </html>"##
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn content_disposition_supports_tamil_filename() {
+        let name = "வணக்கம்.pdf";
+        let header_val = build_content_disposition("attachment", name);
+        assert!(
+            header_val.starts_with("attachment; filename=\"_______.pdf\"; filename*=UTF-8''"),
+            "unexpected header: {header_val}"
+        );
+        let encoded_part = header_val.split("filename*=UTF-8''").nth(1).unwrap();
+        assert_eq!(urlencoding::decode(encoded_part).unwrap(), name);
+        assert!(Header::from_bytes("Content-Disposition", header_val.as_bytes()).is_ok());
+    }
+}

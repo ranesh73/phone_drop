@@ -1,13 +1,15 @@
 use crate::state::{
-    build_server_info, regenerate_token_inner, AppState, DropItem, ServerInfo, MAX_TEXT_BYTES,
+    build_server_info, lock_state, regenerate_token_inner, AppState, DropItem, ServerInfo,
+    MAX_TEXT_BYTES,
 };
-use crate::utils::{is_openable_extension, sanitize_filename};
+use crate::utils::{is_openable_extension, sanitize_filename, truncate_utf8};
 use std::fs;
 use std::process::Command;
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, State, WebviewWindow};
 use url::Url;
 
 #[cfg(target_os = "windows")]
+#[link(name = "user32")]
 extern "system" {
     fn SetWindowPos(
         hwnd: isize,
@@ -57,11 +59,9 @@ pub fn hide_from_alt_tab(window: &WebviewWindow) {
 #[tauri::command]
 pub fn send_text(app: AppHandle, state: State<AppState>, text: String) -> bool {
     let mut trimmed = text;
-    if trimmed.len() > MAX_TEXT_BYTES {
-        trimmed.truncate(MAX_TEXT_BYTES);
-    }
+    truncate_utf8(&mut trimmed, MAX_TEXT_BYTES);
     if !trimmed.trim().is_empty() {
-        state.0.lock().unwrap().add_text(trimmed);
+        lock_state(&state.0).add_text(trimmed);
         let _ = app.emit("drop-sent", "text");
         return true;
     }
@@ -72,11 +72,9 @@ pub fn send_text(app: AppHandle, state: State<AppState>, text: String) -> bool {
 pub fn send_clipboard_text(app: AppHandle, state: State<AppState>) -> bool {
     if let Ok(mut clipboard) = arboard::Clipboard::new() {
         if let Ok(mut text) = clipboard.get_text() {
-            if text.len() > MAX_TEXT_BYTES {
-                text.truncate(MAX_TEXT_BYTES);
-            }
+            truncate_utf8(&mut text, MAX_TEXT_BYTES);
             if !text.trim().is_empty() {
-                state.0.lock().unwrap().add_text(text);
+                lock_state(&state.0).add_text(text);
                 let _ = app.emit("drop-sent", "text");
                 return true;
             }
@@ -87,19 +85,19 @@ pub fn send_clipboard_text(app: AppHandle, state: State<AppState>) -> bool {
 
 #[tauri::command]
 pub fn get_server_info(state: State<AppState>) -> ServerInfo {
-    let url = state.0.lock().unwrap().full_url();
+    let url = lock_state(&state.0).full_url();
     build_server_info(&url)
 }
 
 #[tauri::command]
 pub fn regenerate_token(state: State<AppState>) -> ServerInfo {
-    let mut guard = state.0.lock().unwrap();
+    let mut guard = lock_state(&state.0);
     regenerate_token_inner(&mut guard)
 }
 
 #[tauri::command]
 pub fn take_first_run(state: State<AppState>) -> bool {
-    let mut guard = state.0.lock().unwrap();
+    let mut guard = lock_state(&state.0);
     let first = guard.is_first_run;
     guard.is_first_run = false;
     first
@@ -107,13 +105,13 @@ pub fn take_first_run(state: State<AppState>) -> bool {
 
 #[tauri::command]
 pub fn open_received_folder(state: State<AppState>) {
-    let dir = state.0.lock().unwrap().received_dir.clone();
+    let dir = lock_state(&state.0).received_dir.clone();
     let _ = Command::new("explorer").arg(dir).spawn();
 }
 
 #[tauri::command]
 pub fn clear_all_drops(state: State<AppState>) {
-    state.0.lock().unwrap().clear_all();
+    lock_state(&state.0).clear_all();
 }
 
 pub fn clamp_rect_to_work_area(
@@ -155,7 +153,8 @@ pub fn compute_anchored_rect(
         (py, "top")
     };
 
-    let (clamped_x, clamped_y) = clamp_rect_to_work_area((raw_x, raw_y, new_w, new_h), work_area, margin);
+    let (clamped_x, clamped_y) =
+        clamp_rect_to_work_area((raw_x, raw_y, new_w, new_h), work_area, margin);
     let anchor = match (vert, horiz) {
         ("top", "left") => "top-left",
         ("top", "right") => "top-right",
@@ -216,7 +215,7 @@ pub fn set_window_size(app: AppHandle, state: State<AppState>, width: f64, heigh
         });
 
     let pill_rect = {
-        let mut guard = state.0.lock().unwrap();
+        let mut guard = lock_state(&state.0);
         let current_rect = win
             .outer_position()
             .ok()
@@ -235,7 +234,10 @@ pub fn set_window_size(app: AppHandle, state: State<AppState>, width: f64, heigh
             }
         }
 
-        guard.pill_rect.or(current_rect).unwrap_or((0, 0, new_w, new_h))
+        guard
+            .pill_rect
+            .or(current_rect)
+            .unwrap_or((0, 0, new_w, new_h))
     };
 
     if is_orb_target {
@@ -260,12 +262,12 @@ pub fn set_window_size(app: AppHandle, state: State<AppState>, width: f64, heigh
 
 #[tauri::command]
 pub fn get_received_items(state: State<AppState>) -> Vec<DropItem> {
-    state.0.lock().unwrap().received_items.clone()
+    lock_state(&state.0).received_items.clone()
 }
 
 #[tauri::command]
 pub fn open_received_file(state: State<AppState>, id: u64) {
-    let found = state.0.lock().unwrap().find_received_file(id);
+    let found = lock_state(&state.0).find_received_file(id);
     let Some((safe_name, canon_path)) = found else {
         return;
     };
@@ -278,7 +280,7 @@ pub fn open_received_file(state: State<AppState>, id: u64) {
 
 #[tauri::command]
 pub fn reveal_received_file(state: State<AppState>, id: u64) {
-    let found = state.0.lock().unwrap().find_received_file(id);
+    let found = lock_state(&state.0).find_received_file(id);
     let Some((_safe_name, canon_path)) = found else {
         return;
     };
@@ -288,9 +290,7 @@ pub fn reveal_received_file(state: State<AppState>, id: u64) {
 #[tauri::command]
 pub fn copy_text_to_clipboard(text: String) {
     let mut capped = text;
-    if capped.len() > MAX_TEXT_BYTES {
-        capped.truncate(MAX_TEXT_BYTES);
-    }
+    truncate_utf8(&mut capped, MAX_TEXT_BYTES);
     if let Ok(mut clipboard) = arboard::Clipboard::new() {
         let _ = clipboard.set_text(capped);
     }
@@ -309,10 +309,7 @@ pub fn open_url(url: String) {
 
 #[tauri::command]
 pub fn remove_received_item(state: State<AppState>, id: u64) {
-    state
-        .0
-        .lock()
-        .unwrap()
+    lock_state(&state.0)
         .received_items
         .retain(|item| match item {
             DropItem::File { id: item_id, .. } | DropItem::Text { id: item_id, .. } => {
@@ -323,7 +320,7 @@ pub fn remove_received_item(state: State<AppState>, id: u64) {
 
 #[tauri::command]
 pub fn copy_received_file_path(state: State<AppState>, id: u64) {
-    let found = state.0.lock().unwrap().find_received_file(id);
+    let found = lock_state(&state.0).find_received_file(id);
     let Some((_safe_name, canon_path)) = found else {
         return;
     };
@@ -335,7 +332,7 @@ pub fn copy_received_file_path(state: State<AppState>, id: u64) {
 #[tauri::command]
 pub fn get_received_thumbnail(state: State<AppState>, filename: String) -> Option<String> {
     let safe_name = sanitize_filename(&filename)?;
-    let path = state.0.lock().unwrap().received_dir.join(&safe_name);
+    let path = lock_state(&state.0).received_dir.join(&safe_name);
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
@@ -356,12 +353,28 @@ pub fn get_received_thumbnail(state: State<AppState>, filename: String) -> Optio
     let mut b64 = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
         let b0 = chunk[0] as usize;
-        let b1 = if chunk.len() > 1 { chunk[1] as usize } else { 0 };
-        let b2 = if chunk.len() > 2 { chunk[2] as usize } else { 0 };
+        let b1 = if chunk.len() > 1 {
+            chunk[1] as usize
+        } else {
+            0
+        };
+        let b2 = if chunk.len() > 2 {
+            chunk[2] as usize
+        } else {
+            0
+        };
         b64.push(TABLE[b0 >> 2] as char);
         b64.push(TABLE[((b0 & 3) << 4) | (b1 >> 4)] as char);
-        b64.push(if chunk.len() > 1 { TABLE[((b1 & 15) << 2) | (b2 >> 6)] as char } else { '=' });
-        b64.push(if chunk.len() > 2 { TABLE[b2 & 63] as char } else { '=' });
+        b64.push(if chunk.len() > 1 {
+            TABLE[((b1 & 15) << 2) | (b2 >> 6)] as char
+        } else {
+            '='
+        });
+        b64.push(if chunk.len() > 2 {
+            TABLE[b2 & 63] as char
+        } else {
+            '='
+        });
     }
     Some(format!("data:{};base64,{}", mime, b64))
 }
@@ -403,7 +416,7 @@ pub fn snap_to_edge(app: AppHandle, state: State<AppState>) {
             }
             // Only record pill_rect when currently collapsed at pill size
             if (w as f64 / scale) <= 90.0 {
-                let mut guard = state.0.lock().unwrap();
+                let mut guard = lock_state(&state.0);
                 guard.pill_rect = Some((new_x, new_y, w, h));
                 guard.orb_center_x = Some(new_x + w / 2);
                 guard.orb_center_y = Some(new_y + h / 2);
@@ -415,12 +428,12 @@ pub fn snap_to_edge(app: AppHandle, state: State<AppState>) {
 
 #[tauri::command]
 pub fn is_muted(state: State<AppState>) -> bool {
-    state.0.lock().unwrap().muted
+    lock_state(&state.0).muted
 }
 
 #[tauri::command]
 pub fn set_muted(app: AppHandle, state: State<AppState>, muted: bool) {
-    let mut guard = state.0.lock().unwrap();
+    let mut guard = lock_state(&state.0);
     guard.muted = muted;
     guard.save_current_config();
     drop(guard);

@@ -1,4 +1,4 @@
-use std::fs::{self, File, OpenOptions};
+use std::fs::{File, OpenOptions};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -7,10 +7,8 @@ pub const OPENABLE_EXTENSIONS: &[&str] = &[
     // Images (svg intentionally excluded)
     "png", "jpg", "jpeg", "webp", "gif", "heic", "bmp", "avif",
     // Documents & text (html, htm, macro-enabled Office, and zip intentionally excluded)
-    "pdf", "txt", "csv", "md", "json",
-    // Audio & video
-    "mp3", "mp4", "mov", "wav",
-    // Non-macro Office Open XML
+    "pdf", "txt", "csv", "md", "json", // Audio & video
+    "mp3", "mp4", "mov", "wav", // Non-macro Office Open XML
     "docx", "xlsx", "pptx",
 ];
 
@@ -50,17 +48,15 @@ pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-pub fn exe_dir() -> PathBuf {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
-        .unwrap_or_else(|| PathBuf::from("."))
-}
-
-pub fn get_subdir(name: &str) -> PathBuf {
-    let dir = exe_dir().join(name);
-    let _ = fs::create_dir_all(&dir);
-    dir
+pub fn truncate_utf8(s: &mut String, max: usize) {
+    if s.len() <= max {
+        return;
+    }
+    let mut end = max;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s.truncate(end);
 }
 
 pub fn is_reserved_windows_name(name: &str) -> bool {
@@ -98,10 +94,7 @@ pub fn sanitize_filename(raw: &str) -> Option<String> {
     }
     let cleaned = raw.replace(':', "_");
     let trimmed = cleaned.trim_end_matches(['.', ' ']);
-    if trimmed.is_empty()
-        || trimmed == "."
-        || trimmed == ".."
-        || is_reserved_windows_name(trimmed)
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." || is_reserved_windows_name(trimmed)
     {
         return None;
     }
@@ -219,6 +212,7 @@ pub fn pick_best_lan_ip() -> String {
                     || lower.contains("zerotier")
                     || lower.contains("vpn")
                     || lower.contains("loopback")
+                    || lower.contains("local area connection*")
                 {
                     continue;
                 }
@@ -329,5 +323,23 @@ mod tests {
         assert!(constant_time_eq(b"secret123", b"secret123"));
         assert!(!constant_time_eq(b"secret123", b"secret124"));
         assert!(!constant_time_eq(b"short", b"longer"));
+    }
+
+    #[test]
+    fn truncate_utf8_respects_char_boundaries() {
+        // Tamil characters are 3 bytes each in UTF-8; emoji is 4 bytes.
+        let mut tamil = "வணக்கம்".to_string(); // 7 chars = 21 bytes
+        truncate_utf8(&mut tamil, 5); // lands mid-char inside 2nd codepoint
+        assert_eq!(tamil, "வ");
+        assert!(tamil.len() <= 5);
+
+        let mut emoji = "ab😀cd".to_string(); // 2 + 4 + 2 = 8 bytes
+        truncate_utf8(&mut emoji, 4); // lands inside 4-byte emoji
+        assert_eq!(emoji, "ab");
+        assert!(emoji.len() <= 4);
+
+        let mut exact = "வண".to_string(); // 6 bytes
+        truncate_utf8(&mut exact, 6);
+        assert_eq!(exact, "வண");
     }
 }

@@ -6,47 +6,80 @@ mod state;
 mod utils;
 
 use server::{bind_server, start_web_server};
-use state::{load_or_create_config, regenerate_token_inner, AppState, SharedState};
-use std::fs;
+use state::{load_or_create_config, lock_state, regenerate_token_inner, AppState, SharedState};
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use tauri::menu::{CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{DragDropEvent, Emitter, Manager, WindowEvent};
-use utils::{create_unique_file, exe_dir, generate_token, get_subdir, pick_best_lan_ip};
+use tauri::{DragDropEvent, Emitter, Manager, Monitor, WindowEvent};
+use utils::{create_unique_file, generate_token, now_secs};
+
+fn fallback_temp_dir(sub: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join("easydrop").join(sub);
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
+
+fn ensure_dir_or_temp(candidate: Option<PathBuf>, temp_sub: &str) -> PathBuf {
+    if let Some(dir) = candidate {
+        if fs::create_dir_all(&dir).is_ok() {
+            return dir;
+        }
+    }
+    fallback_temp_dir(temp_sub)
+}
+
+fn log_error_to_file(log_dir: &Path, message: &str) {
+    let _ = fs::create_dir_all(log_dir);
+    let log_path = log_dir.join("easydrop.log");
+    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(log_path) {
+        let _ = writeln!(file, "[{}] {}", now_secs(), message);
+    }
+}
+
+fn default_log_dir() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map(|p| PathBuf::from(p).join("com.easydrop.app"))
+        .unwrap_or_else(|| std::env::temp_dir().join("easydrop"))
+}
+
+fn monitor_contains_point(monitor: &Monitor, px: i32, py: i32) -> bool {
+    let wa = monitor.work_area();
+    px >= wa.position.x
+        && py >= wa.position.y
+        && px < wa.position.x + wa.size.width as i32
+        && py < wa.position.y + wa.size.height as i32
+}
+
+fn pick_startup_monitor(
+    win: &tauri::WebviewWindow,
+    saved_center: Option<(i32, i32)>,
+) -> Option<Monitor> {
+    if let Some((cx, cy)) = saved_center {
+        if let Ok(monitors) = win.available_monitors() {
+            if let Some(m) = monitors
+                .into_iter()
+                .find(|m| monitor_contains_point(m, cx, cy))
+            {
+                return Some(m);
+            }
+        }
+    }
+    win.primary_monitor().ok().flatten()
+}
 
 fn main() {
-    let drops_dir = get_subdir("dropped_files");
-    let received_dir = get_subdir("received_from_phone");
-    let config_path = exe_dir().join("phone_drop_config.json");
-    let (cfg, is_first_run) = load_or_create_config(&config_path);
-
-    let (server, bound_port) = bind_server().expect("failed to bind local HTTP server");
-    let lan_ip = pick_best_lan_ip();
-    let base_url = format!("http://{}:{}", lan_ip, bound_port);
-    // Always regenerate a fresh 128-bit CSPRNG pairing token on every app start
-    let startup_token = generate_token();
-
-    let initial_muted = cfg.muted;
-    let shared = Arc::new(Mutex::new(SharedState::new(
-        drops_dir,
-        received_dir,
-        config_path,
-        startup_token,
-        base_url,
-        bound_port,
-        is_first_run,
-        initial_muted,
-        cfg.orb_center_x,
-        cfg.orb_center_y,
-        cfg.pill_rect,
-    )));
-    let shared_for_server = Arc::clone(&shared);
-    let shared_for_drop = Arc::clone(&shared);
-    let shared_for_tray = Arc::clone(&shared);
-
-    tauri::Builder::default()
-        .manage(AppState(shared))
+    let result = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(win) = app.get_webview_window("main") {
+                commands::hide_from_alt_tab(&win);
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
+        }))
         .invoke_handler(tauri::generate_handler![
             commands::send_text,
             commands::send_clipboard_text,
@@ -70,11 +103,64 @@ fn main() {
             commands::quit_app
         ])
         .setup(move |app| {
+            let paths = app.path();
+            let config_dir = ensure_dir_or_temp(paths.app_config_dir().ok(), "config");
+            let config_path = config_dir.join("easydrop_config.json");
+            let local_data_dir = ensure_dir_or_temp(paths.app_local_data_dir().ok(), "data");
+            let drops_dir = ensure_dir_or_temp(Some(local_data_dir.join("dropped_files")), "drops");
+            let received_dir = {
+                let downloads = paths.download_dir().ok().map(|d| d.join("Easydrop"));
+                if let Some(dl_dir) = downloads {
+                    if fs::create_dir_all(&dl_dir).is_ok() {
+                        dl_dir
+                    } else {
+                        ensure_dir_or_temp(Some(local_data_dir.join("received")), "received")
+                    }
+                } else {
+                    ensure_dir_or_temp(Some(local_data_dir.join("received")), "received")
+                }
+            };
+
+            let (cfg, is_first_run) = load_or_create_config(&config_path);
+
+            let Some((server, bound_port)) = bind_server() else {
+                log_error_to_file(&local_data_dir, "Failed to bind local HTTP server");
+                app.handle().exit(1);
+                return Ok(());
+            };
+
+            // Always regenerate a fresh 128-bit CSPRNG pairing token on every app start
+            let startup_token = generate_token();
+            let initial_muted = cfg.muted;
+            let shared = Arc::new(Mutex::new(SharedState::new(
+                drops_dir,
+                received_dir,
+                config_path,
+                startup_token,
+                bound_port,
+                is_first_run,
+                initial_muted,
+                cfg.orb_center_x,
+                cfg.orb_center_y,
+                cfg.pill_rect,
+            )));
+            let shared_for_server = Arc::clone(&shared);
+            let shared_for_tray = Arc::clone(&shared);
+            app.manage(AppState(shared));
+
             if let Some(win) = app.get_webview_window("main") {
                 let scale = win.scale_factor().unwrap_or(1.0);
                 let w = (84.0 * scale).round() as i32;
                 let h = (84.0 * scale).round() as i32;
-                if let Ok(Some(monitor)) = win.primary_monitor() {
+                let saved_center = {
+                    let guard = lock_state(&shared_for_server);
+                    match (guard.pill_rect, guard.orb_center_x, guard.orb_center_y) {
+                        (Some((px, py, pw, ph)), _, _) => Some((px + pw / 2, py + ph / 2)),
+                        (None, Some(cx), Some(cy)) => Some((cx, cy)),
+                        _ => None,
+                    }
+                };
+                if let Some(monitor) = pick_startup_monitor(&win, saved_center) {
                     let wa = monitor.work_area();
                     let wa_tuple = (
                         wa.position.x,
@@ -83,7 +169,7 @@ fn main() {
                         wa.size.height as i32,
                     );
                     let margin = (12.0 * scale).round() as i32;
-                    let mut guard = shared_for_server.lock().unwrap();
+                    let mut guard = lock_state(&shared_for_server);
                     let raw_pos = match (guard.pill_rect, guard.orb_center_x, guard.orb_center_y) {
                         (Some((px, py, _, _)), _, _) => (px, py),
                         (None, Some(cx), Some(cy)) => (cx - w / 2, cy - h / 2),
@@ -92,8 +178,11 @@ fn main() {
                             wa.position.y + (wa.size.height as i32 - h) / 2,
                         ),
                     };
-                    let (final_x, final_y) =
-                        commands::clamp_rect_to_work_area((raw_pos.0, raw_pos.1, w, h), wa_tuple, margin);
+                    let (final_x, final_y) = commands::clamp_rect_to_work_area(
+                        (raw_pos.0, raw_pos.1, w, h),
+                        wa_tuple,
+                        margin,
+                    );
                     guard.pill_rect = Some((final_x, final_y, w, h));
                     guard.orb_center_x = Some(final_x + w / 2);
                     guard.orb_center_y = Some(final_y + h / 2);
@@ -174,17 +263,17 @@ fn main() {
                         let _ = app.emit("tray-show-qr", ());
                     }
                     "folder" => {
-                        let dir = shared_for_tray.lock().unwrap().received_dir.clone();
+                        let dir = lock_state(&shared_for_tray).received_dir.clone();
                         let _ = Command::new("explorer").arg(dir).spawn();
                     }
                     "regen" => {
-                        let mut guard = shared_for_tray.lock().unwrap();
+                        let mut guard = lock_state(&shared_for_tray);
                         let _ = regenerate_token_inner(&mut guard);
                         drop(guard);
                         let _ = app.emit("tray-show-qr", ());
                     }
                     "mute" => {
-                        let mut guard = shared_for_tray.lock().unwrap();
+                        let mut guard = lock_state(&shared_for_tray);
                         guard.muted = !guard.muted;
                         let new_muted = guard.muted;
                         guard.save_current_config();
@@ -204,10 +293,11 @@ fn main() {
 
             Ok(())
         })
-        .on_window_event(move |window, event| {
+        .on_window_event(|window, event| {
             if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
+                let state = window.state::<AppState>();
                 let mut added_any = false;
-                let drops_dir = shared_for_drop.lock().unwrap().drops_dir.clone();
+                let drops_dir = lock_state(&state.0).drops_dir.clone();
                 for src_path in paths {
                     if src_path.is_file() {
                         let orig_name = src_path
@@ -219,7 +309,7 @@ fn main() {
                         {
                             if fs::copy(src_path, &dest_path).is_ok() {
                                 let size = fs::metadata(&dest_path).map(|m| m.len()).unwrap_or(0);
-                                shared_for_drop.lock().unwrap().add_file(dest_name, size);
+                                lock_state(&state.0).add_file(dest_name, size);
                                 added_any = true;
                             }
                         }
@@ -230,6 +320,10 @@ fn main() {
                 }
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .run(tauri::generate_context!());
+
+    if let Err(err) = result {
+        log_error_to_file(&default_log_dir(), &format!("Application error: {err}"));
+        std::process::exit(1);
+    }
 }

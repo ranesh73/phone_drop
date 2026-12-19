@@ -2,7 +2,9 @@ target/
 src-tauri/target/
 dropped_files/
 received_from_phone/
-phone_drop_config.json
+easydrop_config.json
 *.pdb
-
+*.exe
+*.msi
+*.log
 src-tauri/gen/

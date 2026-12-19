@@ -1,4 +1,4 @@
-use crate::utils::{generate_token, now_secs, sanitize_filename};
+use crate::utils::{generate_token, now_secs, pick_best_lan_ip, sanitize_filename};
 use qrcode::render::svg;
 use qrcode::QrCode;
 use serde::{Deserialize, Serialize};
@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 pub const BASE_PORT: u16 = 5055;
@@ -52,7 +52,6 @@ pub struct SharedState {
     pub received_dir: PathBuf,
     pub config_path: PathBuf,
     pub token: String,
-    pub base_url: String,
     pub bound_port: u16,
     pub auth_failures: HashMap<IpAddr, (u32, Instant)>,
     pub is_first_run: bool,
@@ -70,7 +69,6 @@ impl SharedState {
         received_dir: PathBuf,
         config_path: PathBuf,
         token: String,
-        base_url: String,
         bound_port: u16,
         is_first_run: bool,
         muted: bool,
@@ -86,7 +84,6 @@ impl SharedState {
             received_dir,
             config_path,
             token,
-            base_url,
             bound_port,
             auth_failures: HashMap::new(),
             is_first_run,
@@ -129,7 +126,11 @@ impl SharedState {
     }
 
     pub fn full_url(&self) -> String {
-        format!("{}/?token={}", self.base_url, self.token)
+        let lan_ip = pick_best_lan_ip();
+        format!(
+            "http://{}:{}/?token={}",
+            lan_ip, self.bound_port, self.token
+        )
     }
 
     pub fn add_file(&mut self, filename: String, size: u64) {
@@ -206,6 +207,10 @@ impl SharedState {
 }
 
 pub struct AppState(pub Arc<Mutex<SharedState>>);
+
+pub fn lock_state<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 #[derive(Clone, Serialize)]
 pub struct UploadProgress {
@@ -286,7 +291,6 @@ mod tests {
             base.join("received"),
             base.join("config.json"),
             "0123456789abcdef0123456789abcdef".into(),
-            "http://192.168.1.10:5055".into(),
             5055,
             false,
             false,
@@ -297,11 +301,13 @@ mod tests {
     }
 
     #[test]
-    fn full_url_includes_token() {
+    fn full_url_includes_port_and_token() {
         let s = test_state();
-        assert_eq!(
-            s.full_url(),
-            "http://192.168.1.10:5055/?token=0123456789abcdef0123456789abcdef"
+        let url = s.full_url();
+        assert!(url.starts_with("http://"), "unexpected url: {url}");
+        assert!(
+            url.ends_with(":5055/?token=0123456789abcdef0123456789abcdef"),
+            "unexpected url: {url}"
         );
     }
 
