@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <clipPath id="squircleClip">
+      <rect x="96" y="96" width="832" height="832" rx="192" ry="192" />
+    </clipPath>
+
+    <!-- Obsidian smoked glass base -->
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1b1c20" />
+      <stop offset="45%" stop-color="#09090b" />
+      <stop offset="100%" stop-color="#15171b" />
+    </linearGradient>
+
+    <!-- Soft silver-white bottom ambient glow -->
+    <radialGradient id="bottomGlow" cx="50%" cy="94%" r="58%">
+      <stop offset="0%" stop-color="#e4e8ef" stop-opacity="0.46" />
+      <stop offset="38%" stop-color="#9ca3af" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#000000" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Subtle top-left glass sheen -->
+    <radialGradient id="topSheen" cx="20%" cy="12%" r="55%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.10" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Frosted translucent glass fill for arcs and arrow -->
+    <linearGradient id="glassFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22" />
+      <stop offset="50%" stop-color="#d4d4d8" stop-opacity="0.12" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.28" />
+    </linearGradient>
+
+    <!-- Crisp silver-white rim highlight -->
+    <linearGradient id="glassRim" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.88" />
+      <stop offset="45%" stop-color="#d4d4d8" stop-opacity="0.42" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.82" />
+    </linearGradient>
+
+    <!-- Soft ambient glow behind the glyph -->
+    <filter id="softGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="14" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Main squircle body -->
+  <g clip-path="url(#squircleClip)">
+    <rect x="96" y="96" width="832" height="832" fill="url(#bgGrad)" />
+    <rect x="96" y="96" width="832" height="832" fill="url(#bottomGlow)" />
+    <rect x="96" y="96" width="832" height="832" fill="url(#topSheen)" />
+
+    <!-- Frosted glass glyph group -->
+    <g filter="url(#softGlow)">
+      <!-- Outer wireless arc -->
+      <path d="M 316.6 343.0 A 292 292 0 0 1 707.4 343.0 A 22 22 0 0 1 677.9 375.7 A 248 248 0 0 0 346.1 375.7 A 22 22 0 0 1 316.6 343.0 Z"
+            fill="url(#glassFill)" stroke="url(#glassRim)" stroke-width="4.5" stroke-linejoin="round" />
+
+      <!-- Inner wireless arc -->
+      <path d="M 379.5 412.9 A 198 198 0 0 1 644.5 412.9 A 22 22 0 0 1 615.0 445.6 A 154 154 0 0 0 409.0 445.6 A 22 22 0 0 1 379.5 412.9 Z"
+            fill="url(#glassFill)" stroke="url(#glassRim)" stroke-width="4.5" stroke-linejoin="round" />
+
+      <!-- Downward drop arrow -->
+      <path d="M 474 476
+               L 550 476
+               Q 568 476 568 494
+               L 568 606
+               L 626 606
+               Q 650 606 634 624
+               L 526 750
+               Q 512 766 498 750
+               L 390 624
+               Q 374 606 398 606
+               L 456 606
+               L 456 494
+               Q 456 476 474 476 Z"
+            fill="url(#glassFill)" stroke="url(#glassRim)" stroke-width="5" stroke-linejoin="round" />
+    </g>
+  </g>
+
+  <!-- Crisp outer hairline rim -->
+  <rect x="98" y="98" width="828" height="828" rx="190" ry="190"
+        fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="4" />
+</svg>

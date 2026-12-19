@@ -3,23 +3,23 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>phone_drop</title>
+<title>Easydrop</title>
 <style>
   @font-face {
     font-family: "SF Pro Display";
-    src: url("fonts/SF-Pro-Display-Regular.otf") format("opentype");
+    src: url("fonts/SF-Pro-Display-Regular.woff2") format("woff2");
     font-weight: 400;
     font-style: normal;
   }
   @font-face {
     font-family: "SF Pro Display";
-    src: url("fonts/SF-Pro-Display-Medium.otf") format("opentype");
+    src: url("fonts/SF-Pro-Display-Medium.woff2") format("woff2");
     font-weight: 500;
     font-style: normal;
   }
   @font-face {
     font-family: "SF Pro Display";
-    src: url("fonts/SF-Pro-Display-Medium.otf") format("opentype");
+    src: url("fonts/SF-Pro-Display-Medium.woff2") format("woff2");
     font-weight: 600;
     font-style: normal;
   }
@@ -52,7 +52,47 @@
     display: flex;
     align-items: center;
     justify-content: center;
+    padding: 0;
+    transition: opacity 0.14s cubic-bezier(0.16, 1, 0.3, 1);
   }
+
+  .stage.is-syncing {
+    opacity: 0;
+    transition: none;
+  }
+
+  .stage.anchor-top-left {
+    align-items: flex-start;
+    justify-content: flex-start;
+    padding: 12px;
+  }
+
+  .stage.anchor-top-right {
+    align-items: flex-start;
+    justify-content: flex-end;
+    padding: 12px;
+  }
+
+  .stage.anchor-bottom-left {
+    align-items: flex-end;
+    justify-content: flex-start;
+    padding: 12px;
+  }
+
+  .stage.anchor-bottom-right {
+    align-items: flex-end;
+    justify-content: flex-end;
+    padding: 12px;
+  }
+
+  .stage.anchor-top-left .recent-panel,
+  .stage.anchor-top-left .menu { transform-origin: top left; }
+  .stage.anchor-top-right .recent-panel,
+  .stage.anchor-top-right .menu { transform-origin: top right; }
+  .stage.anchor-bottom-left .recent-panel,
+  .stage.anchor-bottom-left .menu { transform-origin: bottom left; }
+  .stage.anchor-bottom-right .recent-panel,
+  .stage.anchor-bottom-right .menu { transform-origin: bottom right; }
 
   /* Orb Wrapper so badge is never clipped */
   .orb-wrapper {

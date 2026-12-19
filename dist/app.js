@@ -16,6 +16,7 @@ function isOpenableFile(filename) {
   return OPENABLE_EXTS.has(parts.pop().toLowerCase());
 }
 
+const stage = document.querySelector(".stage");
 const orbWrapper = document.getElementById("orbWrapper");
 const orb = document.getElementById("orb");
 const menu = document.getElementById("menu");
@@ -90,6 +91,27 @@ function triggerSuccess() {
   }, 260);
 }
 
+function nextFrame() {
+  return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+}
+
+function setStageAnchor(anchor) {
+  stage.classList.remove(
+    "anchor-top-left",
+    "anchor-top-right",
+    "anchor-bottom-left",
+    "anchor-bottom-right"
+  );
+  if (
+    anchor === "top-left" ||
+    anchor === "top-right" ||
+    anchor === "bottom-left" ||
+    anchor === "bottom-right"
+  ) {
+    stage.classList.add(`anchor-${anchor}`);
+  }
+}
+
 function hideAllViews() {
   orbWrapper.style.display = "none";
   orb.style.display = "none";
@@ -101,22 +123,36 @@ function hideAllViews() {
 }
 
 async function showOrb() {
+  // 1-frame sync: hide panel first so WebView2 never repaints it in the shrunk rect
+  stage.classList.add("is-syncing");
+  await nextFrame();
+  await invoke("set_window_size", { width: 84, height: 84 });
+  setStageAnchor("center");
   hideAllViews();
   orbWrapper.style.display = "flex";
   orb.style.display = "flex";
-  await invoke("set_window_size", { width: 84, height: 84 });
+  await nextFrame();
+  stage.classList.remove("is-syncing");
 }
 
 async function showMenu() {
-  await invoke("set_window_size", { width: 204, height: 210 });
+  stage.classList.add("is-syncing");
+  await nextFrame();
+  const anchor = await invoke("set_window_size", { width: 204, height: 210 });
+  setStageAnchor(anchor);
   hideAllViews();
   menu.style.display = "flex";
   menu.classList.add("open");
+  await nextFrame();
+  stage.classList.remove("is-syncing");
 }
 
 async function showQr() {
   const info = await invoke("get_server_info");
-  await invoke("set_window_size", { width: 340, height: 456 });
+  stage.classList.add("is-syncing");
+  await nextFrame();
+  const anchor = await invoke("set_window_size", { width: 340, height: 456 });
+  setStageAnchor(anchor);
   hideAllViews();
   qrBox.innerHTML = info.qr_svg;
   recentBody.style.display = "none";
@@ -124,6 +160,8 @@ async function showQr() {
   segIndicator.style.transform = "translateX(70px)";
   recentPanel.style.display = "flex";
   recentPanel.classList.add("open");
+  await nextFrame();
+  stage.classList.remove("is-syncing");
 }
 
 function formatTime(ts) {
@@ -150,7 +188,10 @@ function getTypeBadge(item) {
 
 async function showRecent() {
   const items = await invoke("get_received_items");
-  await invoke("set_window_size", { width: 340, height: 410 });
+  stage.classList.add("is-syncing");
+  await nextFrame();
+  const anchor = await invoke("set_window_size", { width: 340, height: 410 });
+  setStageAnchor(anchor);
   hideAllViews();
   qrBody.style.display = "none";
   recentBody.style.display = "flex";
@@ -255,6 +296,8 @@ async function showRecent() {
 
   recentPanel.style.display = "flex";
   recentPanel.classList.add("open");
+  await nextFrame();
+  stage.classList.remove("is-syncing");
 }
 
 // Click (without dragging) opens Recent Drops popover; drag triggers soft edge-snap
@@ -472,6 +515,7 @@ listen("phone-connected", () => {
   connDot.classList.add("active");
   if (recentPanel.classList.contains("open") && qrBody.style.display === "flex") {
     playConnectSound();
+    setStageAnchor("center");
     hideAllViews();
     orbWrapper.style.display = "flex";
     orb.style.display = "flex";
@@ -486,9 +530,13 @@ listen("phone-connected", () => {
         // Keep orb opacity: 1 via .settling throughout the entire pill -> orb collapse
         orb.classList.remove("connected");
         // Resize atomically only after the full 0.58s CSS collapse completes
-        setTimeout(() => {
-          invoke("set_window_size", { width: 84, height: 84 });
+        setTimeout(async () => {
+          stage.classList.add("is-syncing");
+          await nextFrame();
+          await invoke("set_window_size", { width: 84, height: 84 });
           orb.classList.remove("settling");
+          await nextFrame();
+          stage.classList.remove("is-syncing");
         }, 650);
       }, 2600);
     }, 60);

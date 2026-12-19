@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "phone_drop",
+  "productName": "Easydrop",
   "version": "0.1.0",
   "identifier": "com.phonedrop.app",
   "build": {
@@ -11,7 +11,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "phone_drop",
+        "title": "Easydrop",
         "width": 84,
         "height": 84,
         "transparent": true,
@@ -19,7 +19,7 @@
         "shadow": false,
         "alwaysOnTop": true,
         "resizable": false,
-        "skipTaskbar": false
+        "skipTaskbar": true
       }
     ],
     "security": {
