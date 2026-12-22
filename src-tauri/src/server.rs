@@ -1,20 +1,36 @@
 use crate::state::{
     lock_state, SharedState, UploadProgress, AUTH_MAX_FAILURES, AUTH_WINDOW, BASE_PORT,
-    MAX_FILE_BYTES, MAX_TEXT_BYTES,
+    MAX_TEXT_BYTES,
 };
 use crate::utils::{
     constant_time_eq, content_type_for_extension, create_unique_file, extract_query_param,
     is_inline_image, now_secs, sanitize_filename, truncate_utf8,
 };
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{BufWriter, Read, Write};
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
+
+
+fn upload_success_body(filename: &str, size: u64) -> String {
+    serde_json::json!({"ok": true, "filename": filename, "size": size}).to_string()
+}
+
+fn upload_error_body(message: &str) -> String {
+    serde_json::json!({"ok": false, "error": message}).to_string()
+}
+
+fn upload_error_response(status: u16, message: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+    let header = Header::from_bytes("Content-Type", "application/json; charset=utf-8").unwrap();
+    Response::from_string(upload_error_body(message))
+        .with_header(header)
+        .with_status_code(StatusCode(status))
+}
 
 fn extract_header(request: &Request, name: &'static str) -> Option<String> {
     request
@@ -266,9 +282,8 @@ fn handle_http_request(mut request: Request, state: Arc<Mutex<SharedState>>, app
             let Some((dest_name, dest_path, reserved_file)) =
                 create_unique_file(&received_dir, &raw_name)
             else {
-                let _ = request.respond(
-                    Response::from_string("Invalid filename").with_status_code(StatusCode(400)),
-                );
+                eprintln!("[upload] invalid filename rejected: {raw_name:?}");
+                let _ = request.respond(upload_error_response(400, "Invalid filename"));
                 return;
             };
             // Drop placeholder handle so we can atomically rename .part over it on Windows.
@@ -277,18 +292,27 @@ fn handle_http_request(mut request: Request, state: Arc<Mutex<SharedState>>, app
             let mut part_os = dest_path.as_os_str().to_os_string();
             part_os.push(".part");
             let part_path = PathBuf::from(part_os);
-            let Ok(mut file) = File::create(&part_path) else {
-                let _ = fs::remove_file(&dest_path);
-                let _ = request.respond(
-                    Response::from_string("Upload failed").with_status_code(StatusCode(500)),
-                );
-                return;
+            let part_file = match File::create(&part_path) {
+                Ok(f) => f,
+                Err(e) => {
+                    eprintln!(
+                        "[upload] failed to create part file for {dest_name}: {e}"
+                    );
+                    let _ = fs::remove_file(&dest_path);
+                    let _ = request.respond(upload_error_response(
+                        500,
+                        &format!("Could not create file on PC: {e}"),
+                    ));
+                    return;
+                }
             };
+            // No file-size cap: stream straight to disk (3 GB+ is fine);
+            // the only real limit is free disk space, surfaced as a write error.
+            let mut writer = BufWriter::with_capacity(1024 * 1024, part_file);
 
-            let mut buf = [0u8; 65536];
+            let mut buf = [0u8; 262144];
             let mut total: u64 = 0;
-            let mut too_large = false;
-            let mut io_err = false;
+            let mut failure: Option<(u16, String)> = None;
             let mut last_emit = Instant::now();
             let reader = request.as_reader();
 
@@ -296,15 +320,17 @@ fn handle_http_request(mut request: Request, state: Arc<Mutex<SharedState>>, app
                 match reader.read(&mut buf) {
                     Ok(0) => break,
                     Ok(n) => {
+                        if let Err(e) = writer.write_all(&buf[..n]) {
+                            eprintln!(
+                                "[upload] disk write failed for {dest_name} after {total} bytes: {e}"
+                            );
+                            failure = Some((
+                                500,
+                                format!("Could not write file on PC (disk full?): {e}"),
+                            ));
+                            break;
+                        }
                         total += n as u64;
-                        if total > MAX_FILE_BYTES {
-                            too_large = true;
-                            break;
-                        }
-                        if file.write_all(&buf[..n]).is_err() {
-                            io_err = true;
-                            break;
-                        }
                         if last_emit.elapsed().as_millis() >= 80 {
                             let percent = content_length
                                 .filter(|&len| len > 0)
@@ -320,61 +346,90 @@ fn handle_http_request(mut request: Request, state: Arc<Mutex<SharedState>>, app
                             last_emit = Instant::now();
                         }
                     }
-                    Err(_) => {
-                        io_err = true;
+                    Err(e) => {
+                        eprintln!(
+                            "[upload] read/disconnect for {dest_name} after {total} bytes: {e}"
+                        );
+                        failure = Some((
+                            400,
+                            format!("Upload interrupted after {total} bytes: {e}"),
+                        ));
                         break;
                     }
                 }
             }
 
-            drop(file);
-
-            if too_large {
-                let _ = fs::remove_file(&part_path);
-                let _ = fs::remove_file(&dest_path);
-                let _ = request.respond(
-                    Response::from_string("File exceeds 500 MB limit")
-                        .with_status_code(StatusCode(413)),
-                );
-                return;
-            }
-
-            if io_err {
-                let _ = fs::remove_file(&part_path);
-                let _ = fs::remove_file(&dest_path);
-                let _ = request.respond(
-                    Response::from_string("Upload failed").with_status_code(StatusCode(500)),
-                );
-                return;
-            }
-
-            if let Some(expected_len) = content_length {
-                if total != expected_len {
-                    let _ = fs::remove_file(&part_path);
-                    let _ = fs::remove_file(&dest_path);
-                    let _ = request.respond(
-                        Response::from_string("Incomplete upload: Content-Length mismatch")
-                            .with_status_code(StatusCode(400)),
-                    );
-                    return;
+            if failure.is_none() {
+                if let Some(expected_len) = content_length {
+                    if total != expected_len {
+                        eprintln!(
+                            "[upload] length mismatch for {dest_name}: got {total}, expected {expected_len}"
+                        );
+                        failure = Some((
+                            400,
+                            format!(
+                                "Incomplete upload: received {total} of {expected_len} bytes"
+                            ),
+                        ));
+                    }
                 }
             }
 
-            if fs::rename(&part_path, &dest_path).is_err() {
+            // Flush + sync + close BEFORE rename and before the 200, so the
+            // phone's confirmation means the bytes are really on disk.
+            if failure.is_none() {
+                if let Err(e) = writer.flush().and_then(|_| writer.get_ref().sync_all()) {
+                    eprintln!("[upload] flush/sync failed for {dest_name} ({total} bytes): {e}");
+                    failure = Some((500, format!("Could not finish file on PC: {e}")));
+                }
+            }
+            drop(writer);
+
+            if let Some((status, message)) = failure {
                 let _ = fs::remove_file(&part_path);
                 let _ = fs::remove_file(&dest_path);
-                let _ = request.respond(
-                    Response::from_string("Upload failed").with_status_code(StatusCode(500)),
+                let _ = request.respond(upload_error_response(status, &message));
+                return;
+            }
+
+            // Rename with short retries: AV/indexer can transiently lock the
+            // reserved placeholder on Windows.
+            let mut rename_err: Option<std::io::Error> = None;
+            for attempt in 0..6 {
+                match fs::rename(&part_path, &dest_path) {
+                    Ok(()) => {
+                        rename_err = None;
+                        break;
+                    }
+                    Err(e) => {
+                        rename_err = Some(e);
+                        if attempt < 5 {
+                            std::thread::sleep(Duration::from_millis(100));
+                        }
+                    }
+                }
+            }
+            if let Some(e) = rename_err {
+                eprintln!(
+                    "[upload] rename failed for {dest_name} ({total} bytes) after retries: {e}"
                 );
+                let _ = fs::remove_file(&part_path);
+                let _ = fs::remove_file(&dest_path);
+                let _ = request.respond(upload_error_response(
+                    500,
+                    &format!("Could not save file on PC: {e}"),
+                ));
                 return;
             }
 
             lock_state(&state).add_received_file(dest_name.clone(), total);
-            let _ = app.emit("upload-complete", dest_name);
+            let _ = app.emit("upload-complete", dest_name.clone());
             let _ = app.emit("drop-received", "file");
             let header =
                 Header::from_bytes("Content-Type", "application/json; charset=utf-8").unwrap();
-            let _ = request.respond(Response::from_string(r#"{"ok":true}"#).with_header(header));
+            let _ = request.respond(
+                Response::from_string(upload_success_body(&dest_name, total)).with_header(header),
+            );
         }
         (Method::Get, path) if path.starts_with("/file/") => {
             let encoded = &path["/file/".len()..];
@@ -771,7 +826,8 @@ fn build_mobile_html() -> &'static str {
   function formatBytes(bytes) {
     if (bytes < 1024) return bytes + " B";
     if (bytes < 1048576) return (bytes / 1024).toFixed(1) + " KB";
-    return (bytes / 1048576).toFixed(1) + " MB";
+    if (bytes < 1073741824) return (bytes / 1048576).toFixed(1) + " MB";
+    return (bytes / 1073741824).toFixed(2) + " GB";
   }
   function escapeHtml(str) {
     return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -820,20 +876,28 @@ fn build_mobile_html() -> &'static str {
     }
   }
 
-  function uploadSingleFile(file, onProgress) {
+  function uploadSingleFile(file, onProgress, onFinishing) {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open("POST", "/api/upload-file?name=" + encodeURIComponent(file.name));
       xhr.setRequestHeader("X-PhoneDrop-Token", authToken);
+      xhr.timeout = 0; // never time out large uploads
       xhr.upload.onprogress = (e) => {
-        if (e.lengthComputable) onProgress(e.loaded, e.total);
+        if (!e.lengthComputable) return;
+        onProgress(e.loaded, e.total);
+        // All bytes sent != saved. Wait for the PC's 200 confirmation.
+        if (e.loaded >= e.total && onFinishing) onFinishing();
       };
       xhr.onload = () => {
-        if (xhr.status === 401) reject("401");
-        else if (xhr.status >= 200 && xhr.status < 300) resolve();
-        else reject("err");
+        if (xhr.status >= 200 && xhr.status < 300) { resolve(); return; }
+        let msg = "";
+        try { msg = (JSON.parse(xhr.responseText) || {}).error || ""; } catch {}
+        if (!msg) msg = (xhr.responseText || "").trim();
+        reject({ status: xhr.status, message: msg || ("HTTP " + xhr.status) });
       };
-      xhr.onerror = () => reject("net");
+      xhr.onerror = () => reject({ status: 0, message: "Connection to PC dropped during upload" });
+      xhr.ontimeout = () => reject({ status: 0, message: "Upload timed out" });
+      xhr.onabort = () => reject({ status: 0, message: "Upload cancelled" });
       xhr.send(file);
     });
   }
@@ -858,6 +922,9 @@ fn build_mobile_html() -> &'static str {
           label.textContent = files.length > 1
             ? `Uploading ${files.length} items · ${pct}%`
             : `Uploading · ${pct}%`;
+        }, () => {
+          fill.style.width = "99%";
+          label.textContent = "Finishing on PC…";
         });
         uploadedBefore += f.size;
       }
@@ -868,10 +935,11 @@ fn build_mobile_html() -> &'static str {
       btn.classList.remove("uploading");
       fill.style.width = "0%";
       label.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#30D158" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg><span>Photos or Files</span>';
-      if (err === "401") stopPolling();
-      showBanner(err === "401"
+      if (err && err.status === 401) stopPolling();
+      showBanner(err && err.status === 401
         ? "Session expired — please re-scan the QR code."
-        : "Can't reach PC — please re-scan the QR code.");
+        : "Upload failed" + (err && err.status ? " (" + err.status + ")" : "") +
+          ": " + ((err && err.message) || "unknown error"));
     }
     input.value = "";
   }
@@ -988,6 +1056,18 @@ fn build_mobile_html() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upload_json_bodies_escape_and_report() {
+        let ok = upload_success_body("big \"video\".mp4", 3_221_225_472);
+        let v: serde_json::Value = serde_json::from_str(&ok).unwrap();
+        assert_eq!(v["ok"], true);
+        assert_eq!(v["size"], 3_221_225_472u64);
+        let err = upload_error_body("disk full");
+        let v: serde_json::Value = serde_json::from_str(&err).unwrap();
+        assert_eq!(v["ok"], false);
+        assert_eq!(v["error"], "disk full");
+    }
 
     #[test]
     fn content_disposition_supports_tamil_filename() {

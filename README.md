@@ -11,7 +11,7 @@ A lightweight, standalone Windows desktop app built with **Rust + Tauri v2** tha
 - **Security Hardened**:
   - Fresh 128-bit CSPRNG pairing token generated on every app start (header-only `X-PhoneDrop-Token` for `/api/*`).
   - Constant-time token comparison, dynamic `Host` header validation, and per-IP rate limiting on failed auth.
-  - Streaming atomic uploads with `500 MB` file cap, duplicate filename auto-renaming (`name (1).ext`), filename sanitization, and `opener` allowlist for opening received files.
+  - Streaming atomic uploads with no file-size cap (limited only by free disk space), duplicate filename auto-renaming (`name (1).ext`), filename sanitization, and `opener` allowlist for opening received files.
   - Strict CSP in `tauri.conf.json` with no inline scripts.
 - **System Tray**: **Show / Hide Orb**, **Show QR Code**, **Open Received Folder**, **Regenerate Token**, **Mute Sounds**, and **Quit**.
 

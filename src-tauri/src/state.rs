@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 pub const BASE_PORT: u16 = 5055;
-pub const MAX_FILE_BYTES: u64 = 500 * 1024 * 1024; // 500 MB
+// No per-file size cap: uploads stream to disk, limited only by free space.
 pub const MAX_TEXT_BYTES: usize = 100 * 1024; // 100 KB
 pub const AUTH_MAX_FAILURES: u32 = 5;
 pub const AUTH_WINDOW: Duration = Duration::from_secs(60);
